@@ -56,11 +56,6 @@ export default function Header({ flash = [] }) {
                   </Link>
                 </li>
               ))}
-              <li>
-                <Link href="/admin" className="text-brand-light transition hover:text-white">
-                  Admin
-                </Link>
-              </li>
             </ul>
           </nav>
           <div className="flex items-center gap-3">
@@ -175,9 +170,6 @@ export default function Header({ flash = [] }) {
               <span className="text-[12px] font-semibold uppercase tracking-wide text-brand">গ্রামের খবর, গ্রামের কথা</span>
             </span>
           </Link>
-          <div className="hidden items-center gap-4 lg:flex">
-            <img src="/uploads/header-banner.png" alt="Gram Bangla Digital Media" className="h-[52px] w-auto object-contain" />
-          </div>
           <button
             onClick={() => setOpen((o) => !o)}
             className="flex h-10 w-10 items-center justify-center rounded-sm border border-neutral-300 md:hidden"

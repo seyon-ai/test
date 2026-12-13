@@ -30,11 +30,6 @@ export default function Footer() {
                 </Link>
               </li>
             ))}
-            <li>
-              <Link href="/admin" className="text-neutral-400 transition hover:text-brand-light">
-                Newsroom Login
-              </Link>
-            </li>
           </ul>
         </div>
 

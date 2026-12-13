@@ -2,13 +2,97 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Posts: world-readable when published; only signed-in editors can write.
-    match /posts/{postId} {
-      allow read: if resource.data.status != 'draft' || request.auth != null;
-      allow create, update, delete: if request.auth != null;
+    // ------------------------------------------------------------------
+    // Identity — based on Firebase Custom Claims, not just "signed in".
+    // A random authenticated account gets NOTHING until the owner grants
+    // an 'editor' or 'admin' claim with scripts/set-claims.mjs.
+    // ------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
     }
 
-    // Default deny everything else
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.get('admin', false) == true;
+    }
+
+    function isEditor() {
+      return isSignedIn() &&
+        (request.auth.token.get('editor', false) == true || isAdmin());
+    }
+
+    // ------------------------------------------------------------------
+    // Post schema validation
+    // ------------------------------------------------------------------
+    function validSlug() {
+      let s = request.resource.data.slug;
+      return s is string
+        && s.size() >= 3 && s.size() <= 120
+        && !s.matches('.* .*')        // no spaces
+        && !s.matches('.*[/?#].*');   // no URL control characters
+    }
+
+    function validPost() {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+          'id', 'title', 'slug', 'date', 'excerpt', 'content',
+          'categories', 'tags', 'author', 'image', 'views',
+          'status', 'createdAt', 'updatedAt', 'migratedFrom', 'seededAt'
+        ])
+        // Required fields
+        && d.keys().hasAll(['title', 'slug', 'date', 'content', 'categories', 'status'])
+        // Field types & sizes
+        && d.title is string && d.title.size() >= 3 && d.title.size() <= 300
+        && d.excerpt is string && d.excerpt.size() <= 600
+        && d.content is string && d.content.size() <= 300000
+        && d.date is string && d.date.size() >= 10 && d.date.size() <= 40
+        && d.status in ['published', 'draft']
+        // Categories: 1–5, whitelisted only
+        && d.categories is list
+        && d.categories.size() >= 1 && d.categories.size() <= 5
+        && d.categories.hasOnly([
+             'খেলা', 'জেলা', 'দেশ', 'বিনোদন', 'বিবিধ',
+             'ভাইরাল', 'রাজ্য', 'শিক্ষা', 'স্বাস্থ্য', 'uncategorized'
+           ])
+        // Optional fields, validated when present
+        && (!d.keys().hasAny(['tags']) || (d.tags is list && d.tags.size() <= 10))
+        && (!d.keys().hasAny(['image']) || (d.image is string && d.image.size() <= 2048))
+        && (!d.keys().hasAny(['views']) || (d.views is int && d.views >= 0))
+        && (!d.keys().hasAny(['author']) || (d.author is string && d.author.size() <= 60))
+        && validSlug();
+    }
+
+    // ------------------------------------------------------------------
+    // posts — the only collection the app touches
+    // ------------------------------------------------------------------
+    match /posts/{postId} {
+      // Single document: drafts visible to editors only
+      allow get: if resource.data.status != 'draft' || isEditor();
+
+      // Listing: editors only (a public list query could otherwise
+      // surface draft documents, so it is simply closed).
+      allow list: if isEditor();
+
+      // Create: editor + schema-valid + server timestamp when provided
+      allow create: if isEditor()
+        && validPost()
+        && (!request.resource.data.keys().hasAny(['updatedAt'])
+            || request.resource.data.updatedAt == request.time);
+
+      // Update: editor + schema-valid + fresh timestamp + no hijacking
+      // of authorship/creation metadata
+      allow update: if isEditor()
+        && validPost()
+        && request.resource.data.updatedAt == request.time
+        && !request.resource.data.diff(resource.data)
+              .affectedKeys().hasAny(['author', 'createdAt']);
+
+      // Delete: ADMIN only — an editor can never mass-wipe the newsroom
+      allow delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // Everything else — hard deny (claims are managed via Admin SDK only)
+    // ------------------------------------------------------------------
     match /{document=**} {
       allow read, write: if false;
     }

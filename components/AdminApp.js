@@ -23,6 +23,7 @@ const EMPTY = {
 export default function AdminApp() {
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState(null);
+  const [claims, setClaims] = useState(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -42,8 +43,9 @@ export default function AdminApp() {
     (async () => {
       const { onAuthStateChanged } = await import('firebase/auth');
       const auth = getFirebaseAuth();
-      unsub = onAuthStateChanged(auth, (u) => {
+      unsub = onAuthStateChanged(auth, async (u) => {
         setUser(u);
+        setClaims(u ? (await u.getIdTokenResult(true)).claims : null);
         setReady(true);
       });
     })();
@@ -189,6 +191,32 @@ export default function AdminApp() {
               {busy ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------- Signed in but no editorial claim ---------- */
+  const isStaff = Boolean(claims && (claims.editor === true || claims.admin === true));
+  if (user && !isStaff) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-20 text-center">
+        <div className="border border-neutral-200 bg-white p-8">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-2xl">🔒</div>
+          <h1 className="mt-4 font-heading text-lg font-extrabold text-ink">Access denied</h1>
+          <p className="mt-2 text-[13.5px] leading-relaxed text-ink-soft">
+            <strong>{user.email}</strong> is signed in but has no editorial permission (custom claim). Ask the site
+            owner to grant it, then sign in again:
+          </p>
+          <code className="mt-3 block rounded bg-paper px-3 py-2 text-[12px] text-ink-soft">
+            node scripts/set-claims.mjs editor {user.email}
+          </code>
+          <button
+            onClick={logout}
+            className="mt-5 w-full bg-brand py-2.5 text-sm font-bold uppercase tracking-wide text-white hover:bg-brand-dark"
+          >
+            Sign out
+          </button>
         </div>
       </div>
     );
