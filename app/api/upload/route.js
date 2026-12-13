@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getAdmin } from '@/lib/firebase-admin';
+import { getAdmin, adminDb } from '@/lib/firebase-admin';
 
 /**
  * Image upload proxy → ImgBB (https://api.imgbb.com)
@@ -29,8 +29,21 @@ export async function POST(req) {
     }
     const { getAuth } = await import('firebase-admin/auth');
     const decoded = await getAuth(app).verifyIdToken(token);
-    const allowed = decoded.editor === true || decoded.admin === true;
-    if (!allowed) return NextResponse.json({ error: 'Your account has no editor claim.' }, { status: 403 });
+
+    // Editor access comes from EITHER the users/{uid}.role field (primary)
+    // OR legacy custom claims, so both configurations keep working.
+    let allowed = decoded.editor === true || decoded.admin === true;
+    if (!allowed) {
+      const db = await adminDb();
+      if (db) {
+        const snap = await db.doc(`users/${decoded.uid}`).get();
+        const role = (snap.exists ? snap.data()?.role : '') || '';
+        allowed = role === 'editor' || role === 'admin';
+      }
+    }
+    if (!allowed) {
+      return NextResponse.json({ error: 'Your account role is "pending" — ask an admin to promote you in Firestore → users.' }, { status: 403 });
+    }
   } catch {
     return NextResponse.json({ error: 'Invalid or expired session — sign in again.' }, { status: 401 });
   }

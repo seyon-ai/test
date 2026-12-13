@@ -96,6 +96,27 @@ service cloud.firestore {
 
 ---
 
+## 1a · The users collection (roles)
+
+Roles are stored per account in `users/{uid}` — **this is the access switch**:
+
+| role | Can do |
+|---|---|
+| `pending` | signed in only — nothing else (default for every new account) |
+| `editor` | create/edit posts & flash items, upload images |
+| `admin` | everything + delete posts, change roles, edit site settings |
+
+```js
+allow create: if isSignedIn() && request.auth.uid == uid
+  && request.resource.data.role == 'pending'          // no self-promotion on signup
+  && request.resource.data.email == request.auth.token.email;
+allow update: if isAdmin() || (
+  request.auth.uid == uid
+  && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role','email'])
+);                                                     // users can never change their own role
+allow list: if isAdmin();
+```
+
 ## 1b · Additional collections
 
 ```js

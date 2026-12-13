@@ -2,33 +2,92 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ------------------------------------------------------------------
-    // Identity — based on Firebase Custom Claims, not just "signed in".
-    // A random authenticated account gets NOTHING until the owner grants
-    // an 'editor' or 'admin' claim with scripts/set-claims.mjs.
-    // ------------------------------------------------------------------
+    // ==================================================================
+    // IDENTITY — role lives in the `users` collection: users/{uid}.role
+    //   • On first sign-in the app creates users/{uid} with role "pending"
+    //   • The owner edits the role in Firestore (or the admin Users tab):
+    //        role: "admin"  → full control (delete posts, manage roles)
+    //        role: "editor" → create/edit posts & flash items
+    //        role: "pending"→ nothing yet (default for new accounts)
+    //   • Custom claims (admin/editor) are still accepted as a fallback.
+    // ==================================================================
     function isSignedIn() {
       return request.auth != null;
     }
 
+    function userDocExists() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function myRole() {
+      return userDocExists()
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'pending')
+        : 'pending';
+    }
+
     function isAdmin() {
-      return isSignedIn() && request.auth.token.get('admin', false) == true;
+      return isSignedIn() && (
+        request.auth.token.get('admin', false) == true ||
+        (userDocExists() && myRole() == 'admin')
+      );
     }
 
     function isEditor() {
-      return isSignedIn() &&
-        (request.auth.token.get('editor', false) == true || isAdmin());
+      return isSignedIn() && (
+        request.auth.token.get('editor', false) == true ||
+        request.auth.token.get('admin', false) == true ||
+        (userDocExists() && myRole() in ['editor', 'admin'])
+      );
     }
 
-    // ------------------------------------------------------------------
+    // ==================================================================
+    // users — one document per Firebase Auth account
+    // ==================================================================
+    match /users/{uid} {
+      // Read own profile; admins can read anyone (needed by Users tab)
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+
+      // Only admins may list (user management)
+      allow list: if isAdmin();
+
+      // Self sign-up: role MUST be "pending"; email must match the token
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'pending'
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.keys().hasOnly([
+             'email', 'displayName', 'photoURL', 'role', 'createdAt', 'updatedAt'
+           ]);
+
+      // Admins can change any field incl. role.
+      // A user may edit only their own display fields — NEVER their own role or email
+      // (self-promotion to admin is impossible).
+      allow update: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+             'email', 'displayName', 'photoURL', 'role', 'createdAt', 'updatedAt'
+           ])
+        && (
+          isAdmin()
+          || (
+            request.auth.uid == uid
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'email'])
+          )
+        )
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin();
+    }
+
+    // ==================================================================
     // Post schema validation
-    // ------------------------------------------------------------------
+    // ==================================================================
     function validSlug() {
       let s = request.resource.data.slug;
       return s is string
         && s.size() >= 3 && s.size() <= 120
-        && !s.matches('.* .*')        // no spaces
-        && !s.matches('.*[/?#].*');   // no URL control characters
+        && !s.matches('.* .*')
+        && !s.matches('.*[/?#].*');
     }
 
     function validPost() {
@@ -38,22 +97,18 @@ service cloud.firestore {
           'categories', 'tags', 'author', 'image', 'views',
           'status', 'createdAt', 'updatedAt', 'migratedFrom', 'seededAt'
         ])
-        // Required fields
         && d.keys().hasAll(['title', 'slug', 'date', 'content', 'categories', 'status'])
-        // Field types & sizes
         && d.title is string && d.title.size() >= 3 && d.title.size() <= 300
         && d.excerpt is string && d.excerpt.size() <= 600
         && d.content is string && d.content.size() <= 300000
         && d.date is string && d.date.size() >= 10 && d.date.size() <= 40
         && d.status in ['published', 'draft']
-        // Categories: 1–5, whitelisted only
         && d.categories is list
         && d.categories.size() >= 1 && d.categories.size() <= 5
         && d.categories.hasOnly([
              'খেলা', 'জেলা', 'দেশ', 'বিনোদন', 'বিবিধ',
              'ভাইরাল', 'রাজ্য', 'শিক্ষা', 'স্বাস্থ্য', 'uncategorized'
            ])
-        // Optional fields, validated when present
         && (!d.keys().hasAny(['tags']) || (d.tags is list && d.tags.size() <= 10))
         && (!d.keys().hasAny(['image']) || (d.image is string && d.image.size() <= 2048))
         && (!d.keys().hasAny(['views']) || (d.views is int && d.views >= 0))
@@ -61,66 +116,52 @@ service cloud.firestore {
         && validSlug();
     }
 
-    // ------------------------------------------------------------------
-    // posts — the only collection the app touches
-    // ------------------------------------------------------------------
+    // ==================================================================
+    // posts
+    // ==================================================================
     match /posts/{postId} {
-      // Single document: drafts visible to editors only
       allow get: if resource.data.status != 'draft' || isEditor();
-
-      // Listing: editors only (a public list query could otherwise
-      // surface draft documents, so it is simply closed).
       allow list: if isEditor();
-
-      // Create: editor + schema-valid + server timestamp when provided
       allow create: if isEditor()
         && validPost()
         && (!request.resource.data.keys().hasAny(['updatedAt'])
             || request.resource.data.updatedAt == request.time);
-
-      // Update: editor + schema-valid + fresh timestamp + no hijacking
-      // of authorship/creation metadata
       allow update: if isEditor()
         && validPost()
         && request.resource.data.updatedAt == request.time
         && !request.resource.data.diff(resource.data)
               .affectedKeys().hasAny(['author', 'createdAt']);
-
-      // Delete: ADMIN only — an editor can never mass-wipe the newsroom
       allow delete: if isAdmin();
     }
 
-
-    // ------------------------------------------------------------------
+    // ==================================================================
     // flash — headline ticker items shown under the logo
-    // ------------------------------------------------------------------
+    // ==================================================================
     match /flash/{itemId} {
-      allow get, list: if true;                       // marquee is public
+      allow get, list: if true;
       allow create, update: if isEditor()
         && request.resource.data.text is string
         && request.resource.data.text.size() >= 2
         && request.resource.data.text.size() <= 300
-        && request.resource.data.keys().hasOnly(['text','link','order','active','createdAt','updatedAt'])
+        && request.resource.data.keys().hasOnly(['text', 'link', 'order', 'active', 'createdAt', 'updatedAt'])
         && (!request.resource.data.keys().hasAny(['link']) || request.resource.data.link.size() <= 500);
       allow delete: if isAdmin();
     }
 
-    // ------------------------------------------------------------------
-    // settings — a single public-readable document (site/site)
-    // ------------------------------------------------------------------
+    // ==================================================================
+    // settings — single public document settings/site
+    // ==================================================================
     match /settings/{docId} {
       allow get: if true;
       allow list: if isEditor();
       allow create, update: if isAdmin()
         && request.resource.data.keys().hasOnly([
-             'siteName','tagline','email','address','facebook','youtube','instagram','updatedAt'
+             'siteName', 'tagline', 'email', 'address', 'facebook', 'youtube', 'instagram', 'updatedAt'
            ]);
       allow delete: if false;
     }
 
-    // ------------------------------------------------------------------
-    // Everything else — hard deny (claims are managed via Admin SDK only)
-    // ------------------------------------------------------------------
+    // Everything else — hard deny
     match /{document=**} {
       allow read, write: if false;
     }

@@ -58,6 +58,11 @@ git push -u origin main
 1. [console.firebase.google.com](https://console.firebase.google.com) → **Add project**.
 2. **Firestore Database** → Create → **Production mode** → region `asia-south1`.
 3. **Authentication** → Get started → enable **Email/Password** → **Users → Add user** (this is your editor login).
+
+**Roles live in Firestore → `users`.** The first time an account signs in at `/admin`, a
+`users/{uid}` document is created automatically with `role: "pending"`. Open that document and
+change `role` to `editor` or `admin` — then reload `/admin`. (Admins can also change roles from
+the 👥 Users tab in the panel.)
 4. **ImgBB** (for image uploads — **Firebase Storage is NOT used**): sign in at [api.imgbb.com](https://api.imgbb.com/) → **Get API key** → add it as `IMGBB_API_KEY` on Vercel.
 
 ### 3.2 Get credentials

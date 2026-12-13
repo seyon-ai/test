@@ -3,12 +3,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES } from '@/lib/config';
 import { plainText, slugify, toBn } from '@/lib/format';
+import { isFirebaseConfigured, getFirebaseAuth, getDb } from '@/lib/firebase-client';
 import FlashManager from './FlashManager';
 import SettingsManager from './SettingsManager';
-import { isFirebaseConfigured, getFirebaseAuth, getDb } from '@/lib/firebase-client';
+import UsersManager from './UsersManager';
 
 /* ------------------------------------------------------------------ */
-/* Admin / Newsroom — Firebase Auth (email+password) + Firestore CRUD  */
+/* Admin / Newsroom                                                    */
+/*  1. Firebase Auth (email + password)                                */
+/*  2. On sign-in a users/{uid} document is created with role=pending  */
+/*  3. The owner edits the role in Firestore (or the Users tab)        */
+/*  4. Newsroom unlocks for role "editor" / "admin"                    */
 /* ------------------------------------------------------------------ */
 
 const EMPTY = {
@@ -25,7 +30,8 @@ const EMPTY = {
 export default function AdminApp() {
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState(null);
-  const [claims, setClaims] = useState(null);
+  const [profile, setProfile] = useState(null); // { role, email, displayName }
+  const [profileLoading, setProfileLoading] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -33,9 +39,10 @@ export default function AdminApp() {
 
   const [posts, setPosts] = useState([]);
   const [q, setQ] = useState('');
-  const [editing, setEditing] = useState(null); // post doc or EMPTY
-  const [view, setView] = useState('list'); // list | editor | flash | settings
+  const [editing, setEditing] = useState(null);
+  const [view, setView] = useState('list'); // list | editor | flash | settings | users
 
+  /* ---------- Auth state ---------- */
   useEffect(() => {
     if (!isFirebaseConfigured) {
       setReady(true);
@@ -45,26 +52,71 @@ export default function AdminApp() {
     (async () => {
       const { onAuthStateChanged } = await import('firebase/auth');
       const auth = getFirebaseAuth();
-      unsub = onAuthStateChanged(auth, async (u) => {
+      unsub = onAuthStateChanged(auth, (u) => {
         setUser(u);
-        setClaims(u ? (await u.getIdTokenResult(true)).claims : null);
         setReady(true);
       });
     })();
     return () => unsub();
   }, []);
 
+  /* ---------- Load / create the user's Firestore profile ---------- */
+  useEffect(() => {
+    if (!user) {
+      setProfile(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      setProfileLoading(true);
+      try {
+        const { doc, getDoc, setDoc, serverTimestamp } = await import('firebase/firestore');
+        const db = getDb();
+        const ref = doc(db, 'users', user.uid);
+        const snap = await getDoc(ref);
+
+        if (!snap.exists()) {
+          // First sign-in → create profile with role "pending" (rules enforce this)
+          await setDoc(ref, {
+            email: user.email || '',
+            displayName: user.displayName || '',
+            photoURL: user.photoURL || '',
+            role: 'pending',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        // Always re-read so a role change made in Firestore shows up on refresh
+        const fresh = await getDoc(ref);
+        if (!cancelled) setProfile({ id: user.uid, ...(fresh.data() || {}) });
+      } catch (e) {
+        if (!cancelled) setProfile({ role: 'pending', error: e.message });
+      } finally {
+        if (!cancelled) setProfileLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const role = (profile?.role || 'pending').toString().toLowerCase();
+  const isAdmin = role === 'admin';
+  const isStaff = role === 'editor' || role === 'admin';
+
+  /* ---------- Data ---------- */
   const loadPosts = async () => {
     if (!isFirebaseConfigured) return;
     const { collection, getDocs, orderBy, query, limit } = await import('firebase/firestore');
-    const db = getDb();
-    const snap = await getDocs(query(collection(db, 'posts'), orderBy('date', 'desc'), limit(300)));
+    const snap = await getDocs(query(collection(getDb(), 'posts'), orderBy('date', 'desc'), limit(300)));
     setPosts(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
   };
 
   useEffect(() => {
-    if (user) loadPosts().catch((e) => setError(e.message));
-  }, [user]);
+    if (user && isStaff) loadPosts().catch((e) => setError(e.message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, isStaff]);
 
   const login = async (e) => {
     e.preventDefault();
@@ -84,6 +136,7 @@ export default function AdminApp() {
     const { signOut } = await import('firebase/auth');
     await signOut(getFirebaseAuth());
     setUser(null);
+    setProfile(null);
   };
 
   const save = async (data) => {
@@ -143,29 +196,29 @@ export default function AdminApp() {
           This admin panel becomes active once Firebase is connected. Add your config to{' '}
           <code className="rounded bg-paper px-1.5 py-0.5 text-[13px]">.env.local</code> (see{' '}
           <code className="rounded bg-paper px-1.5 py-0.5 text-[13px]">.env.example</code>), enable{' '}
-          <strong>Email/Password</strong> auth in Firebase, create an editor user, then reload this page.
+          <strong>Email/Password</strong> auth, create an editor user, then reload.
         </p>
         <ol className="mt-5 list-decimal space-y-2 pl-5 text-[14px] text-ink-soft">
           <li>Create a Firebase project → enable Firestore + Authentication (Email/Password).</li>
           <li>Paste the web config into <code>.env.local</code> (or Vercel → Environment Variables).</li>
-          <li>Set <code>FIREBASE_SERVICE_ACCOUNT</code> on the server for Firestore-backed public pages.</li>
+          <li>Set <code>FIREBASE_SERVICE_ACCOUNT</code> and <code>IMGBB_API_KEY</code>.</li>
           <li>Run <code>npm run seed</code> to import the 1,469 migrated posts.</li>
-          <li>Set <code>IMGBB_API_KEY</code> (free) — image uploads go to ImgBB, no Firebase Storage needed.</li>
+          <li>
+            In Firestore, open <code>users/{'{your-uid}'}</code> and set <code>role: "admin"</code> for your own account.
+          </li>
         </ol>
       </div>
     );
   }
 
   /* ---------- Loading ---------- */
-  if (!ready) {
-    return <div className="p-16 text-center text-ink-mute">Loading newsroom…</div>;
-  }
+  if (!ready) return <div className="p-16 text-center text-ink-mute">Loading newsroom…</div>;
 
   /* ---------- Login ---------- */
   if (!user) {
     return (
-      <div className="mx-auto max-w-sm px-4 py-20">
-        <div className="border border-neutral-200 bg-white p-8">
+      <div className="mx-auto max-w-sm px-4 py-16 sm:py-20">
+        <div className="border border-neutral-200 bg-white p-6 sm:p-8">
           <h1 className="font-heading text-xl font-extrabold uppercase tracking-wide text-ink">Newsroom Login</h1>
           <p className="mt-1 text-[13px] text-ink-mute">Gram Bangla editorial access only.</p>
           <form onSubmit={login} className="mt-6 space-y-3">
@@ -198,60 +251,81 @@ export default function AdminApp() {
     );
   }
 
-  /* ---------- Signed in but no editorial claim ---------- */
-  const isStaff = Boolean(claims && (claims.editor === true || claims.admin === true));
-  if (user && !isStaff) {
+  /* ---------- Profile loading ---------- */
+  if (profileLoading) return <div className="p-16 text-center text-ink-mute">Checking your access…</div>;
+
+  /* ---------- Signed in, but role not granted ---------- */
+  if (!isStaff) {
     return (
-      <div className="mx-auto max-w-md px-4 py-20 text-center">
-        <div className="border border-neutral-200 bg-white p-8">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-2xl">🔒</div>
-          <h1 className="mt-4 font-heading text-lg font-extrabold text-ink">Access denied</h1>
+      <div className="mx-auto max-w-md px-4 py-16 text-center sm:py-20">
+        <div className="border border-neutral-200 bg-white p-6 sm:p-8">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-2xl">⏳</div>
+          <h1 className="mt-4 font-heading text-lg font-extrabold text-ink">Access pending</h1>
           <p className="mt-2 text-[13.5px] leading-relaxed text-ink-soft">
-            <strong>{user.email}</strong> is signed in but has no editorial permission (custom claim). Ask the site
-            owner to grant it, then sign in again:
+            You are signed in as <strong>{user.email}</strong>, but your account has role{' '}
+            <code className="rounded bg-paper px-1.5 py-0.5 text-[12px] font-bold text-amber-700">{role}</code>.
           </p>
-          <code className="mt-3 block rounded bg-paper px-3 py-2 text-[12px] text-ink-soft">
-            node scripts/set-claims.mjs editor {user.email}
-          </code>
-          <button
-            onClick={logout}
-            className="mt-5 w-full bg-brand py-2.5 text-sm font-bold uppercase tracking-wide text-white hover:bg-brand-dark"
-          >
-            Sign out
-          </button>
+          <div className="mt-4 rounded border border-neutral-200 bg-paper p-3 text-left text-[12px] leading-relaxed text-ink-soft">
+            <p className="font-bold uppercase tracking-wide text-ink-mute">A user document was created for you</p>
+            <p className="mt-1">
+              Firestore → <code>users</code> → <code>{user.uid.slice(0, 10)}…</code>
+            </p>
+            <p className="mt-1">
+              Change <code>role</code> to <strong>editor</strong> or <strong>admin</strong>, then click “Refresh
+              access” below.
+            </p>
+          </div>
+          {profile?.error && <p className="mt-3 rounded bg-red-50 px-3 py-2 text-[12px] text-red-700">{profile.error}</p>}
+          <div className="mt-5 flex gap-2">
+            <button
+              onClick={() => window.location.reload()}
+              className="flex-1 bg-brand py-2.5 text-sm font-bold uppercase tracking-wide text-white hover:bg-brand-dark"
+            >
+              Refresh access
+            </button>
+            <button onClick={logout} className="border border-neutral-300 px-4 py-2.5 text-sm font-bold uppercase text-ink-soft">
+              Sign out
+            </button>
+          </div>
         </div>
       </div>
     );
   }
 
   /* ---------- Dashboard ---------- */
+  const TABS = [
+    ['list', '📰 Posts'],
+    ['flash', '📢 Flash News'],
+    ['settings', '⚙️ Site Settings'],
+    ...(isAdmin ? [['users', '👥 Users']] : []),
+  ];
+
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10">
+    <div className="mx-auto max-w-5xl px-4 py-8 sm:py-10">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-brand pb-3">
         <div>
           <h1 className="font-heading text-xl font-extrabold uppercase tracking-wide text-ink">Newsroom</h1>
           <p className="text-[12.5px] text-ink-mute">
-            {user.email} · {toBn(stats.total)} posts in Firestore
+            {user.email} · <span className="font-bold uppercase text-brand">{role}</span> · {toBn(stats.total)} posts
           </p>
         </div>
         <div className="flex gap-2">
-          {view === 'list' || view === 'editor' ? (
-            view === 'list' ? (
-            <button
-              onClick={() => {
-                setEditing({ ...EMPTY });
-                setView('editor');
-              }}
-              className="bg-brand px-4 py-2 text-[12.5px] font-bold uppercase tracking-wide text-white hover:bg-brand-dark"
-            >
-              + নতুন খবর
-            </button>
+          {(view === 'list' || view === 'editor') &&
+            (view === 'list' ? (
+              <button
+                onClick={() => {
+                  setEditing({ ...EMPTY });
+                  setView('editor');
+                }}
+                className="bg-brand px-4 py-2 text-[12.5px] font-bold uppercase tracking-wide text-white hover:bg-brand-dark"
+              >
+                + নতুন খবর
+              </button>
             ) : (
-            <button onClick={() => setView('list')} className="border border-neutral-300 px-4 py-2 text-[12.5px] font-bold uppercase text-ink-soft">
-              ← Back to list
-            </button>
-            )
-          ) : null}
+              <button onClick={() => setView('list')} className="border border-neutral-300 px-4 py-2 text-[12.5px] font-bold uppercase text-ink-soft">
+                ← Back to list
+              </button>
+            ))}
           <button onClick={logout} className="border border-neutral-300 px-4 py-2 text-[12.5px] font-bold uppercase text-ink-soft hover:border-brand hover:text-brand">
             Logout
           </button>
@@ -260,18 +334,15 @@ export default function AdminApp() {
 
       {/* Tabs */}
       <nav className="mt-4 flex gap-1 overflow-x-auto border-b border-neutral-200">
-        {[
-          ['list', '📰 Posts'],
-          ['flash', '📢 Flash News'],
-          ['settings', '⚙️ Site Settings'],
-        ].map(([key, label]) => (
+        {TABS.map(([key, label]) => (
           <button
             key={key}
-            onClick={() => { setView(key); setEditing(null); }}
+            onClick={() => {
+              setView(key);
+              setEditing(null);
+            }}
             className={`shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-[13px] font-bold uppercase tracking-wide transition ${
-              view === key || (view === 'editor' && key === 'list')
-                ? 'border-brand text-brand'
-                : 'border-transparent text-ink-mute hover:text-ink'
+              view === key || (view === 'editor' && key === 'list') ? 'border-brand text-brand' : 'border-transparent text-ink-mute hover:text-ink'
             }`}
           >
             {label}
@@ -282,9 +353,17 @@ export default function AdminApp() {
       {error && <p className="mt-4 rounded bg-red-50 px-3 py-2 text-[12.5px] text-red-700">{error}</p>}
 
       {view === 'flash' ? (
-        <div className="mt-5"><FlashManager /></div>
+        <div className="mt-5">
+          <FlashManager />
+        </div>
       ) : view === 'settings' ? (
-        <div className="mt-5"><SettingsManager /></div>
+        <div className="mt-5">
+          <SettingsManager />
+        </div>
+      ) : view === 'users' && isAdmin ? (
+        <div className="mt-5">
+          <UsersManager currentUid={user.uid} />
+        </div>
       ) : view === 'list' ? (
         <>
           {/* Stats */}
@@ -301,7 +380,6 @@ export default function AdminApp() {
             ))}
           </div>
 
-          {/* Search */}
           <div className="mt-4">
             <input
               value={q}
@@ -313,27 +391,26 @@ export default function AdminApp() {
 
           <div className="mt-4 divide-y divide-neutral-100 border border-neutral-200 bg-white">
             {filtered.map((p) => (
-              <div key={p.id} className="flex items-center gap-3 p-3">
+              <div key={p.id} className="flex items-center gap-2 p-3">
                 {p.image ? (
-                  <img src={p.image} alt="" className="h-12 w-16 shrink-0 object-cover" />
+                  <img src={p.image} alt="" className="hidden h-12 w-16 shrink-0 object-cover sm:block" />
                 ) : (
-                  <div className="h-12 w-16 shrink-0 bg-paper" />
+                  <div className="hidden h-12 w-16 shrink-0 bg-paper sm:block" />
                 )}
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[14px] font-semibold text-ink">{p.title}</p>
-                  <p className="text-[11.5px] text-ink-mute">
+                  <p className="truncate text-[11.5px] text-ink-mute">
                     {new Date(p.date || Date.now()).toLocaleDateString('en-GB')} ·{' '}
                     <span className={(p.status || 'published') === 'draft' ? 'font-bold text-amber-600' : 'text-green-700'}>
                       {p.status || 'published'}
-                    </span>{' '}
-                    · /post/{p.slug}
+                    </span>
                   </p>
                 </div>
                 <a
                   href={`/post/${p.slug}`}
                   target="_blank"
                   rel="noopener"
-                  className="px-2 py-1.5 text-[12px] font-bold uppercase text-ink-mute hover:text-ink"
+                  className="hidden px-2 py-1.5 text-[12px] font-bold uppercase text-ink-mute hover:text-ink sm:block"
                 >
                   View
                 </a>
@@ -342,13 +419,15 @@ export default function AdminApp() {
                     setEditing({ ...EMPTY, ...p, tags: (p.tags || []).join(', ') });
                     setView('editor');
                   }}
-                  className="px-3 py-1.5 text-[12px] font-bold uppercase text-brand hover:underline"
+                  className="px-2.5 py-1.5 text-[12px] font-bold uppercase text-brand hover:underline"
                 >
                   Edit
                 </button>
-                <button onClick={() => remove(p.id)} className="px-3 py-1.5 text-[12px] font-bold uppercase text-red-600 hover:underline">
-                  Delete
-                </button>
+                {isAdmin && (
+                  <button onClick={() => remove(p.id)} className="px-2.5 py-1.5 text-[12px] font-bold uppercase text-red-600 hover:underline">
+                    Delete
+                  </button>
+                )}
               </div>
             ))}
             {filtered.length === 0 && (
@@ -418,9 +497,9 @@ function Editor({ initial, busy, onSave, onCancel }) {
   };
 
   return (
-    <div className="mt-6 grid gap-6 lg:grid-cols-3">
+    <div className="mt-5 grid gap-5 lg:grid-cols-3">
       <div className="space-y-4 lg:col-span-2">
-        <div className="border border-neutral-200 bg-white p-5">
+        <div className="border border-neutral-200 bg-white p-4 sm:p-5">
           <label className="mb-1 block text-[12px] font-bold uppercase tracking-wide text-ink-soft">Headline (শিরোনাম)</label>
           <input
             value={form.title}
@@ -431,7 +510,7 @@ function Editor({ initial, busy, onSave, onCancel }) {
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-[12px] font-bold uppercase tracking-wide text-ink-soft">
-                Slug {form.slug ? '' : <span className="normal-case text-neutral-400">(auto from title)</span>}
+                Slug {form.slug ? '' : <span className="normal-case text-neutral-400">(auto)</span>}
               </label>
               <input
                 value={form.slug}
@@ -464,12 +543,7 @@ function Editor({ initial, busy, onSave, onCancel }) {
           </div>
           <div className="mt-3">
             <label className="mb-1 block text-[12px] font-bold uppercase tracking-wide text-ink-soft">Excerpt / সারসংক্ষেপ</label>
-            <textarea
-              value={form.excerpt}
-              onChange={set('excerpt')}
-              rows={2}
-              className="w-full border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-brand"
-            />
+            <textarea value={form.excerpt} onChange={set('excerpt')} rows={2} className="w-full border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-brand" />
           </div>
           <div className="mt-3">
             <label className="mb-1 block text-[12px] font-bold uppercase tracking-wide text-ink-soft">
@@ -478,18 +552,14 @@ function Editor({ initial, busy, onSave, onCancel }) {
             <textarea
               value={form.content}
               onChange={set('content')}
-              rows={16}
+              rows={14}
               className="w-full border border-neutral-300 px-3 py-2 font-mono text-[13px] leading-relaxed outline-none focus:border-brand"
               placeholder="<p>খবরের বিস্তারিত…</p>"
             />
           </div>
           <div className="mt-3">
             <label className="mb-1 block text-[12px] font-bold uppercase tracking-wide text-ink-soft">Tags (comma separated)</label>
-            <input
-              value={form.tags || ''}
-              onChange={set('tags')}
-              className="w-full border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-brand"
-            />
+            <input value={form.tags || ''} onChange={set('tags')} className="w-full border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-brand" />
           </div>
           {err && <p className="mt-3 rounded bg-amber-50 px-3 py-2 text-[12.5px] text-amber-800">{err}</p>}
         </div>
@@ -509,7 +579,7 @@ function Editor({ initial, busy, onSave, onCancel }) {
       </div>
 
       <aside className="space-y-4">
-        <div className="border border-neutral-200 bg-white p-5">
+        <div className="border border-neutral-200 bg-white p-4 sm:p-5">
           <p className="mb-2 text-[12px] font-bold uppercase tracking-wide text-ink-soft">Categories</p>
           <div className="flex flex-wrap gap-1.5">
             {CATEGORIES.map((c) => (
@@ -525,17 +595,13 @@ function Editor({ initial, busy, onSave, onCancel }) {
             ))}
           </div>
           <p className="mb-2 mt-5 text-[12px] font-bold uppercase tracking-wide text-ink-soft">Status</p>
-          <select
-            value={form.status || 'published'}
-            onChange={set('status')}
-            className="w-full border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-brand"
-          >
+          <select value={form.status || 'published'} onChange={set('status')} className="w-full border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-brand">
             <option value="published">Published</option>
             <option value="draft">Draft</option>
           </select>
         </div>
 
-        <div className="border border-neutral-200 bg-white p-5">
+        <div className="border border-neutral-200 bg-white p-4 sm:p-5">
           <p className="mb-2 text-[12px] font-bold uppercase tracking-wide text-ink-soft">Live preview</p>
           {form.image && <img src={form.image} alt="" className="mb-2 aspect-[16/10] w-full object-cover" />}
           <p className="font-heading text-[15px] font-bold leading-snug text-ink">{form.title || 'শিরোনাম…'}</p>
