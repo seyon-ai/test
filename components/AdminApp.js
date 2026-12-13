@@ -1,0 +1,485 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CATEGORIES } from '@/lib/config';
+import { plainText, slugify, toBn } from '@/lib/format';
+import { isFirebaseConfigured, getFirebaseApp, getFirebaseAuth, getDb } from '@/lib/firebase-client';
+
+/* ------------------------------------------------------------------ */
+/* Admin / Newsroom — Firebase Auth (email+password) + Firestore CRUD  */
+/* ------------------------------------------------------------------ */
+
+const EMPTY = {
+  title: '',
+  slug: '',
+  excerpt: '',
+  content: '',
+  categories: [],
+  tags: [],
+  image: '',
+  status: 'published',
+};
+
+export default function AdminApp() {
+  const [ready, setReady] = useState(false);
+  const [user, setUser] = useState(null);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const [posts, setPosts] = useState([]);
+  const [q, setQ] = useState('');
+  const [editing, setEditing] = useState(null); // post doc or EMPTY
+  const [view, setView] = useState('list'); // list | editor
+
+  useEffect(() => {
+    if (!isFirebaseConfigured) {
+      setReady(true);
+      return;
+    }
+    let unsub = () => {};
+    (async () => {
+      const { onAuthStateChanged } = await import('firebase/auth');
+      const auth = getFirebaseAuth();
+      unsub = onAuthStateChanged(auth, (u) => {
+        setUser(u);
+        setReady(true);
+      });
+    })();
+    return () => unsub();
+  }, []);
+
+  const loadPosts = async () => {
+    if (!isFirebaseConfigured) return;
+    const { collection, getDocs, orderBy, query, limit } = await import('firebase/firestore');
+    const db = getDb();
+    const snap = await getDocs(query(collection(db, 'posts'), orderBy('date', 'desc'), limit(300)));
+    setPosts(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+  };
+
+  useEffect(() => {
+    if (user) loadPosts().catch((e) => setError(e.message));
+  }, [user]);
+
+  const login = async (e) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const { signInWithEmailAndPassword } = await import('firebase/auth');
+      await signInWithEmailAndPassword(getFirebaseAuth(), email.trim(), password);
+    } catch (err) {
+      setError(err?.code === 'auth/invalid-credential' ? 'Wrong email or password.' : err?.message || 'Login failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const logout = async () => {
+    const { signOut } = await import('firebase/auth');
+    await signOut(getFirebaseAuth());
+    setUser(null);
+  };
+
+  const save = async (data) => {
+    setBusy(true);
+    setError('');
+    try {
+      const { collection, addDoc, doc, setDoc, serverTimestamp } = await import('firebase/firestore');
+      const db = getDb();
+      const payload = {
+        ...data,
+        slug: data.slug || slugify(data.title),
+        categories: data.categories.length ? data.categories : ['uncategorized'],
+        tags: typeof data.tags === 'string' ? data.tags.split(',').map((t) => t.trim()).filter(Boolean) : data.tags,
+        date: data.date || new Date().toISOString(),
+        updatedAt: serverTimestamp(),
+        author: 'grambangla',
+      };
+      if (data.id) {
+        await setDoc(doc(db, 'posts', data.id), payload, { merge: true });
+      } else {
+        await addDoc(collection(db, 'posts'), { ...payload, createdAt: serverTimestamp() });
+      }
+      await loadPosts();
+      setView('list');
+      setEditing(null);
+    } catch (err) {
+      setError(err?.message || 'Save failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (id) => {
+    if (!confirm('Delete this post permanently?')) return;
+    const { doc, deleteDoc } = await import('firebase/firestore');
+    await deleteDoc(doc(getDb(), 'posts', id));
+    await loadPosts();
+  };
+
+  const filtered = useMemo(() => {
+    const n = q.toLowerCase().trim();
+    if (!n) return posts;
+    return posts.filter((p) => (p.title || '').toLowerCase().includes(n) || (p.slug || '').toLowerCase().includes(n));
+  }, [posts, q]);
+
+  const stats = useMemo(() => {
+    const published = posts.filter((p) => (p.status || 'published') !== 'draft').length;
+    return { total: posts.length, published, drafts: posts.length - published };
+  }, [posts]);
+
+  /* ---------- Not configured ---------- */
+  if (!isFirebaseConfigured) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-16">
+        <h1 className="font-heading text-2xl font-extrabold text-ink">Newsroom · Firebase setup required</h1>
+        <p className="mt-3 text-[14.5px] leading-relaxed text-ink-soft">
+          This admin panel becomes active once Firebase is connected. Add your config to{' '}
+          <code className="rounded bg-paper px-1.5 py-0.5 text-[13px]">.env.local</code> (see{' '}
+          <code className="rounded bg-paper px-1.5 py-0.5 text-[13px]">.env.example</code>), enable{' '}
+          <strong>Email/Password</strong> auth in Firebase, create an editor user, then reload this page.
+        </p>
+        <ol className="mt-5 list-decimal space-y-2 pl-5 text-[14px] text-ink-soft">
+          <li>Create a Firebase project → enable Firestore + Authentication (Email/Password).</li>
+          <li>Paste the web config into <code>.env.local</code> (or Vercel → Environment Variables).</li>
+          <li>Set <code>FIREBASE_SERVICE_ACCOUNT</code> on the server for Firestore-backed public pages.</li>
+          <li>Run <code>npm run seed</code> to import the 1,469 migrated posts.</li>
+          <li>(Optional) Enable <strong>Storage</strong> for direct image uploads in the editor.</li>
+        </ol>
+      </div>
+    );
+  }
+
+  /* ---------- Loading ---------- */
+  if (!ready) {
+    return <div className="p-16 text-center text-ink-mute">Loading newsroom…</div>;
+  }
+
+  /* ---------- Login ---------- */
+  if (!user) {
+    return (
+      <div className="mx-auto max-w-sm px-4 py-20">
+        <div className="border border-neutral-200 bg-white p-8">
+          <h1 className="font-heading text-xl font-extrabold uppercase tracking-wide text-ink">Newsroom Login</h1>
+          <p className="mt-1 text-[13px] text-ink-mute">Gram Bangla editorial access only.</p>
+          <form onSubmit={login} className="mt-6 space-y-3">
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Email"
+              className="w-full border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand"
+            />
+            <input
+              type="password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Password"
+              className="w-full border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand"
+            />
+            {error && <p className="rounded bg-red-50 px-3 py-2 text-[12.5px] text-red-700">{error}</p>}
+            <button
+              disabled={busy}
+              className="w-full bg-brand py-2.5 text-sm font-bold uppercase tracking-wide text-white transition hover:bg-brand-dark disabled:opacity-60"
+            >
+              {busy ? 'Signing in…' : 'Sign in'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------- Dashboard ---------- */
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-10">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-brand pb-3">
+        <div>
+          <h1 className="font-heading text-xl font-extrabold uppercase tracking-wide text-ink">Newsroom</h1>
+          <p className="text-[12.5px] text-ink-mute">
+            {user.email} · {toBn(stats.total)} posts in Firestore
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {view === 'list' ? (
+            <button
+              onClick={() => {
+                setEditing({ ...EMPTY });
+                setView('editor');
+              }}
+              className="bg-brand px-4 py-2 text-[12.5px] font-bold uppercase tracking-wide text-white hover:bg-brand-dark"
+            >
+              + নতুন খবর
+            </button>
+          ) : (
+            <button onClick={() => setView('list')} className="border border-neutral-300 px-4 py-2 text-[12.5px] font-bold uppercase text-ink-soft">
+              ← Back to list
+            </button>
+          )}
+          <button onClick={logout} className="border border-neutral-300 px-4 py-2 text-[12.5px] font-bold uppercase text-ink-soft hover:border-brand hover:text-brand">
+            Logout
+          </button>
+        </div>
+      </div>
+
+      {error && <p className="mt-4 rounded bg-red-50 px-3 py-2 text-[12.5px] text-red-700">{error}</p>}
+
+      {view === 'list' ? (
+        <>
+          {/* Stats */}
+          <div className="mt-5 grid grid-cols-3 gap-3">
+            {[
+              ['Total posts', stats.total, 'text-ink'],
+              ['Published', stats.published, 'text-green-700'],
+              ['Drafts', stats.drafts, 'text-amber-600'],
+            ].map(([label, val, color]) => (
+              <div key={label} className="border border-neutral-200 bg-white p-3 text-center">
+                <div className={`font-heading text-xl font-extrabold ${color}`}>{toBn(val)}</div>
+                <div className="text-[11px] font-bold uppercase tracking-wide text-ink-mute">{label}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Search */}
+          <div className="mt-4">
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search posts by title or slug…"
+              className="w-full border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand"
+            />
+          </div>
+
+          <div className="mt-4 divide-y divide-neutral-100 border border-neutral-200 bg-white">
+            {filtered.map((p) => (
+              <div key={p.id} className="flex items-center gap-3 p-3">
+                {p.image ? (
+                  <img src={p.image} alt="" className="h-12 w-16 shrink-0 object-cover" />
+                ) : (
+                  <div className="h-12 w-16 shrink-0 bg-paper" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[14px] font-semibold text-ink">{p.title}</p>
+                  <p className="text-[11.5px] text-ink-mute">
+                    {new Date(p.date || Date.now()).toLocaleDateString('en-GB')} ·{' '}
+                    <span className={(p.status || 'published') === 'draft' ? 'font-bold text-amber-600' : 'text-green-700'}>
+                      {p.status || 'published'}
+                    </span>{' '}
+                    · /post/{p.slug}
+                  </p>
+                </div>
+                <a
+                  href={`/post/${p.slug}`}
+                  target="_blank"
+                  rel="noopener"
+                  className="px-2 py-1.5 text-[12px] font-bold uppercase text-ink-mute hover:text-ink"
+                >
+                  View
+                </a>
+                <button
+                  onClick={() => {
+                    setEditing({ ...EMPTY, ...p, tags: (p.tags || []).join(', ') });
+                    setView('editor');
+                  }}
+                  className="px-3 py-1.5 text-[12px] font-bold uppercase text-brand hover:underline"
+                >
+                  Edit
+                </button>
+                <button onClick={() => remove(p.id)} className="px-3 py-1.5 text-[12px] font-bold uppercase text-red-600 hover:underline">
+                  Delete
+                </button>
+              </div>
+            ))}
+            {filtered.length === 0 && (
+              <p className="p-8 text-center text-[13px] text-ink-mute">
+                {posts.length === 0 ? 'No posts yet. Create your first one.' : 'No posts match your search.'}
+              </p>
+            )}
+          </div>
+        </>
+      ) : (
+        <Editor
+          initial={editing}
+          busy={busy}
+          onCancel={() => {
+            setView('list');
+            setEditing(null);
+          }}
+          onSave={save}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function Editor({ initial, busy, onSave, onCancel }) {
+  const [form, setForm] = useState(initial);
+  const [err, setErr] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef(null);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  const toggleCat = (slug) =>
+    setForm((f) => ({
+      ...f,
+      categories: f.categories.includes(slug) ? f.categories.filter((c) => c !== slug) : [...f.categories, slug],
+    }));
+
+  const preview = useMemo(() => plainText(form.content, 140), [form.content]);
+
+  const uploadImage = async (file) => {
+    if (!file) return;
+    setErr('');
+    setUploading(true);
+    try {
+      const { getStorage, ref, uploadBytes, getDownloadURL } = await import('firebase/storage');
+      const storage = getStorage(getFirebaseApp());
+      const safe = file.name.replace(/[^\w.\-]+/g, '-');
+      const path = `posts/${Date.now()}-${safe}`;
+      const snap = await uploadBytes(ref(storage, path), file, { contentType: file.type });
+      const url = await getDownloadURL(snap.ref);
+      setForm((f) => ({ ...f, image: url }));
+    } catch (e) {
+      setErr(
+        'Image upload failed — enable Firebase Storage (and deploy storage.rules), or simply paste an image URL below. ' +
+          (e?.message || '')
+      );
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="mt-6 grid gap-6 lg:grid-cols-3">
+      <div className="space-y-4 lg:col-span-2">
+        <div className="border border-neutral-200 bg-white p-5">
+          <label className="mb-1 block text-[12px] font-bold uppercase tracking-wide text-ink-soft">Headline (শিরোনাম)</label>
+          <input
+            value={form.title}
+            onChange={set('title')}
+            className="w-full border border-neutral-300 px-3 py-2.5 font-heading text-[17px] font-bold outline-none focus:border-brand"
+            placeholder="খবরের শিরোনাম…"
+          />
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-[12px] font-bold uppercase tracking-wide text-ink-soft">
+                Slug {form.slug ? '' : <span className="normal-case text-neutral-400">(auto from title)</span>}
+              </label>
+              <input
+                value={form.slug}
+                onChange={set('slug')}
+                placeholder={slugify(form.title)}
+                className="w-full border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-brand"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[12px] font-bold uppercase tracking-wide text-ink-soft">Featured image</label>
+              <div className="flex gap-2">
+                <input
+                  value={form.image || ''}
+                  onChange={set('image')}
+                  placeholder="/uploads/… or https://…"
+                  className="w-full border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-brand"
+                />
+                <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => uploadImage(e.target.files?.[0])} />
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={uploading}
+                  className="shrink-0 border border-neutral-300 px-3 text-[12px] font-bold uppercase text-ink-soft hover:border-brand hover:text-brand disabled:opacity-50"
+                  title="Upload to Firebase Storage"
+                >
+                  {uploading ? '…' : 'Upload'}
+                </button>
+              </div>
+            </div>
+          </div>
+          <div className="mt-3">
+            <label className="mb-1 block text-[12px] font-bold uppercase tracking-wide text-ink-soft">Excerpt / সারসংক্ষেপ</label>
+            <textarea
+              value={form.excerpt}
+              onChange={set('excerpt')}
+              rows={2}
+              className="w-full border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-brand"
+            />
+          </div>
+          <div className="mt-3">
+            <label className="mb-1 block text-[12px] font-bold uppercase tracking-wide text-ink-soft">
+              Content — HTML allowed (&lt;p&gt;, &lt;strong&gt;, &lt;img&gt;…)
+            </label>
+            <textarea
+              value={form.content}
+              onChange={set('content')}
+              rows={16}
+              className="w-full border border-neutral-300 px-3 py-2 font-mono text-[13px] leading-relaxed outline-none focus:border-brand"
+              placeholder="<p>খবরের বিস্তারিত…</p>"
+            />
+          </div>
+          <div className="mt-3">
+            <label className="mb-1 block text-[12px] font-bold uppercase tracking-wide text-ink-soft">Tags (comma separated)</label>
+            <input
+              value={form.tags || ''}
+              onChange={set('tags')}
+              className="w-full border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-brand"
+            />
+          </div>
+          {err && <p className="mt-3 rounded bg-amber-50 px-3 py-2 text-[12.5px] text-amber-800">{err}</p>}
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            disabled={busy || !form.title}
+            onClick={() => onSave(form)}
+            className="bg-brand px-6 py-2.5 text-[13px] font-bold uppercase tracking-wide text-white hover:bg-brand-dark disabled:opacity-50"
+          >
+            {busy ? 'Saving…' : form.id ? 'Update post' : 'Publish post'}
+          </button>
+          <button onClick={onCancel} className="border border-neutral-300 px-5 py-2.5 text-[13px] font-bold uppercase text-ink-soft">
+            Cancel
+          </button>
+        </div>
+      </div>
+
+      <aside className="space-y-4">
+        <div className="border border-neutral-200 bg-white p-5">
+          <p className="mb-2 text-[12px] font-bold uppercase tracking-wide text-ink-soft">Categories</p>
+          <div className="flex flex-wrap gap-1.5">
+            {CATEGORIES.map((c) => (
+              <button
+                key={c.slug}
+                onClick={() => toggleCat(c.slug)}
+                className={`rounded-sm border px-2.5 py-1 text-[12.5px] font-semibold ${
+                  form.categories.includes(c.slug) ? 'border-brand bg-brand text-white' : 'border-neutral-300 text-ink-soft'
+                }`}
+              >
+                {c.name}
+              </button>
+            ))}
+          </div>
+          <p className="mb-2 mt-5 text-[12px] font-bold uppercase tracking-wide text-ink-soft">Status</p>
+          <select
+            value={form.status || 'published'}
+            onChange={set('status')}
+            className="w-full border border-neutral-300 px-3 py-2 text-sm outline-none focus:border-brand"
+          >
+            <option value="published">Published</option>
+            <option value="draft">Draft</option>
+          </select>
+        </div>
+
+        <div className="border border-neutral-200 bg-white p-5">
+          <p className="mb-2 text-[12px] font-bold uppercase tracking-wide text-ink-soft">Live preview</p>
+          {form.image && <img src={form.image} alt="" className="mb-2 aspect-[16/10] w-full object-cover" />}
+          <p className="font-heading text-[15px] font-bold leading-snug text-ink">{form.title || 'শিরোনাম…'}</p>
+          <p className="mt-1 text-[12.5px] leading-relaxed text-ink-soft">{form.excerpt || preview || 'Excerpt…'}</p>
+        </div>
+      </aside>
+    </div>
+  );
+}
