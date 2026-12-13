@@ -8,7 +8,7 @@ These are **not** the beginner "any signed-in user can write" rules. They're mod
 - **Field-level immutability** — `author`/`createdAt` can't be hijacked
 - **Server-timestamp enforcement** — clients can't fake update times
 - **Admin-only deletes** — editors can publish, but never mass-wipe
-- **Storage lockdown** — image uploads: editor-only, ≤5 MB, real image MIME, safe filenames
+- **Images via ImgBB** — uploads require a verified editor token; API key never reaches the browser
 
 ✅ **Verified: 18/18 automated security tests pass** against the official Firestore emulator (`npm run test:rules`).
 
@@ -96,34 +96,36 @@ service cloud.firestore {
 
 ---
 
-## 2 · Storage — `storage.rules`
+## 1b · Additional collections
 
 ```js
-rules_version = '2';
-service firebase.storage {
-  match /b/{bucket}/o {
-    function isEditor() {
-      return request.auth != null
-        && (request.auth.token.get('editor', false) == true
-            || request.auth.token.get('admin', false) == true);
-    }
-    match /posts/{fileName} {
-      allow read: if true;
-      allow create: if isEditor()
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/(jpeg|png|webp|gif)')
-        && !fileName.matches('.*[\\x00-\\x1f].*');
-      allow update: if isEditor()
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
-      allow delete: if isEditor();
-    }
-    match /{allPaths=**} { allow read, write: if false; }
-  }
+match /flash/{itemId} {
+  allow get, list: if true;                       // marquee is public
+  allow create, update: if isEditor()
+    && request.resource.data.text is string
+    && request.resource.data.text.size() >= 2 && request.resource.data.text.size() <= 300
+    && request.resource.data.keys().hasOnly(['text','link','order','active','createdAt','updatedAt']);
+  allow delete: if isAdmin();
+}
+match /settings/{docId} {
+  allow get: if true;                             // header/footer read it
+  allow list: if isEditor();
+  allow create, update: if isAdmin();             // owner-only changes
+  allow delete: if false;
 }
 ```
 
----
+## 2 · Images — ImgBB, not Firebase Storage
+
+**Firebase Storage is not used at all.** Featured images are uploaded through the app's protected route
+`/api/upload`, which:
+- requires a signed-in **editor/admin** Firebase ID token (verified server-side with the Admin SDK),
+- caps files at **5 MB** and restricts to JPG/PNG/WEBP/GIF,
+- forwards the image to **ImgBB** using `IMGBB_API_KEY` (kept secret on Vercel),
+- returns `https://i.ibb.co/...` — **only that URL is saved in Firestore**.
+
+So the database rules above are the complete client-side security surface. There is no bucket,
+no storage rules to deploy, and no Storage costs.
 
 ## 3 · Granting editorial access (the missing piece)
 
@@ -146,11 +148,11 @@ Claims can never be set from the browser (default-deny on everything outside `po
 
 ## 4 · Deploy
 
-**Console:** Firestore → Rules → paste → Publish · Storage → Rules → paste → Publish
+**Console:** Firestore → Rules → paste → Publish
 
 **CLI:**
 ```bash
-firebase deploy --only firestore:rules,storage:rules --project YOUR_PROJECT_ID
+firebase deploy --only firestore:rules --project YOUR_PROJECT_ID
 ```
 
 **Run the security tests yourself:**

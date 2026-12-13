@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES } from '@/lib/config';
 import { plainText, slugify, toBn } from '@/lib/format';
-import { isFirebaseConfigured, getFirebaseApp, getFirebaseAuth, getDb } from '@/lib/firebase-client';
+import FlashManager from './FlashManager';
+import SettingsManager from './SettingsManager';
+import { isFirebaseConfigured, getFirebaseAuth, getDb } from '@/lib/firebase-client';
 
 /* ------------------------------------------------------------------ */
 /* Admin / Newsroom — Firebase Auth (email+password) + Firestore CRUD  */
@@ -32,7 +34,7 @@ export default function AdminApp() {
   const [posts, setPosts] = useState([]);
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState(null); // post doc or EMPTY
-  const [view, setView] = useState('list'); // list | editor
+  const [view, setView] = useState('list'); // list | editor | flash | settings
 
   useEffect(() => {
     if (!isFirebaseConfigured) {
@@ -148,7 +150,7 @@ export default function AdminApp() {
           <li>Paste the web config into <code>.env.local</code> (or Vercel → Environment Variables).</li>
           <li>Set <code>FIREBASE_SERVICE_ACCOUNT</code> on the server for Firestore-backed public pages.</li>
           <li>Run <code>npm run seed</code> to import the 1,469 migrated posts.</li>
-          <li>(Optional) Enable <strong>Storage</strong> for direct image uploads in the editor.</li>
+          <li>Set <code>IMGBB_API_KEY</code> (free) — image uploads go to ImgBB, no Firebase Storage needed.</li>
         </ol>
       </div>
     );
@@ -233,7 +235,8 @@ export default function AdminApp() {
           </p>
         </div>
         <div className="flex gap-2">
-          {view === 'list' ? (
+          {view === 'list' || view === 'editor' ? (
+            view === 'list' ? (
             <button
               onClick={() => {
                 setEditing({ ...EMPTY });
@@ -243,20 +246,46 @@ export default function AdminApp() {
             >
               + নতুন খবর
             </button>
-          ) : (
+            ) : (
             <button onClick={() => setView('list')} className="border border-neutral-300 px-4 py-2 text-[12.5px] font-bold uppercase text-ink-soft">
               ← Back to list
             </button>
-          )}
+            )
+          ) : null}
           <button onClick={logout} className="border border-neutral-300 px-4 py-2 text-[12.5px] font-bold uppercase text-ink-soft hover:border-brand hover:text-brand">
             Logout
           </button>
         </div>
       </div>
 
+      {/* Tabs */}
+      <nav className="mt-4 flex gap-1 overflow-x-auto border-b border-neutral-200">
+        {[
+          ['list', '📰 Posts'],
+          ['flash', '📢 Flash News'],
+          ['settings', '⚙️ Site Settings'],
+        ].map(([key, label]) => (
+          <button
+            key={key}
+            onClick={() => { setView(key); setEditing(null); }}
+            className={`shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-[13px] font-bold uppercase tracking-wide transition ${
+              view === key || (view === 'editor' && key === 'list')
+                ? 'border-brand text-brand'
+                : 'border-transparent text-ink-mute hover:text-ink'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
       {error && <p className="mt-4 rounded bg-red-50 px-3 py-2 text-[12.5px] text-red-700">{error}</p>}
 
-      {view === 'list' ? (
+      {view === 'flash' ? (
+        <div className="mt-5"><FlashManager /></div>
+      ) : view === 'settings' ? (
+        <div className="mt-5"><SettingsManager /></div>
+      ) : view === 'list' ? (
         <>
           {/* Stats */}
           <div className="mt-5 grid grid-cols-3 gap-3">
@@ -361,23 +390,28 @@ function Editor({ initial, busy, onSave, onCancel }) {
 
   const preview = useMemo(() => plainText(form.content, 140), [form.content]);
 
+  // Images go to ImgBB via our protected /api/upload route (no Firebase Storage).
   const uploadImage = async (file) => {
     if (!file) return;
     setErr('');
+    if (file.size > 5 * 1024 * 1024) {
+      setErr('Image is larger than 5 MB — compress it or paste a URL instead.');
+      return;
+    }
     setUploading(true);
     try {
-      const { getStorage, ref, uploadBytes, getDownloadURL } = await import('firebase/storage');
-      const storage = getStorage(getFirebaseApp());
-      const safe = file.name.replace(/[^\w.\-]+/g, '-');
-      const path = `posts/${Date.now()}-${safe}`;
-      const snap = await uploadBytes(ref(storage, path), file, { contentType: file.type });
-      const url = await getDownloadURL(snap.ref);
-      setForm((f) => ({ ...f, image: url }));
+      const { getFirebaseAuth } = await import('@/lib/firebase-client');
+      const token = await getFirebaseAuth()?.currentUser?.getIdToken();
+      if (!token) throw new Error('Session expired — sign in again.');
+
+      const fd = new FormData();
+      fd.append('file', file);
+      const r = await fetch('/api/upload', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.url) throw new Error(j.error || 'Upload failed.');
+      setForm((f) => ({ ...f, image: j.url }));
     } catch (e) {
-      setErr(
-        'Image upload failed — enable Firebase Storage (and deploy storage.rules), or simply paste an image URL below. ' +
-          (e?.message || '')
-      );
+      setErr('Upload failed: ' + (e?.message || 'unknown error') + ' — you can also paste an image URL below.');
     } finally {
       setUploading(false);
     }
@@ -421,7 +455,7 @@ function Editor({ initial, busy, onSave, onCancel }) {
                   onClick={() => fileRef.current?.click()}
                   disabled={uploading}
                   className="shrink-0 border border-neutral-300 px-3 text-[12px] font-bold uppercase text-ink-soft hover:border-brand hover:text-brand disabled:opacity-50"
-                  title="Upload to Firebase Storage"
+                  title="Upload to ImgBB"
                 >
                   {uploading ? '…' : 'Upload'}
                 </button>

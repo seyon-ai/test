@@ -37,7 +37,7 @@ export default async function HomePage({ searchParams }) {
           {/* Left highlighted article */}
           {lead && (
             <Link href={`/post/${lead.slug}`} className="group relative block overflow-hidden lg:col-span-3">
-              <div className="card-img relative aspect-[4/5] w-full bg-ink lg:h-full lg:aspect-auto lg:min-h-[420px]">
+              <div className="card-img relative aspect-[16/11] w-full bg-ink sm:aspect-[4/3] lg:h-full lg:aspect-auto lg:min-h-[420px]">
                 {lead.image ? (
                   <img src={lead.image} alt={lead.title} />
                 ) : (

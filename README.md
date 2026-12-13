@@ -58,11 +58,11 @@ git push -u origin main
 1. [console.firebase.google.com](https://console.firebase.google.com) → **Add project**.
 2. **Firestore Database** → Create → **Production mode** → region `asia-south1`.
 3. **Authentication** → Get started → enable **Email/Password** → **Users → Add user** (this is your editor login).
-4. *(Optional, for image uploads in the editor)* **Storage** → Get started.
+4. **ImgBB** (for image uploads — **Firebase Storage is NOT used**): sign in at [api.imgbb.com](https://api.imgbb.com/) → **Get API key** → add it as `IMGBB_API_KEY` on Vercel.
 
 ### 3.2 Get credentials
 - **Web config:** Project settings → Your apps → Web app `</>` →
-  `apiKey`, `authDomain`, `projectId`, `storageBucket`, `messagingSenderId`, `appId`
+  `apiKey`, `authDomain`, `projectId`, `messagingSenderId`, `appId`
 - **Admin key:** Project settings → **Service accounts** → Generate new private key → copy the whole JSON to one line.
 
 ### 3.3 Add Vercel environment variables
@@ -72,9 +72,9 @@ Vercel → your project → **Settings → Environment Variables** — add all o
 NEXT_PUBLIC_FB_API_KEY=AIza...
 NEXT_PUBLIC_FB_AUTH_DOMAIN=your-project.firebaseapp.com
 NEXT_PUBLIC_FB_PROJECT_ID=your-project
-NEXT_PUBLIC_FB_STORAGE_BUCKET=your-project.appspot.com
 NEXT_PUBLIC_FB_SENDER_ID=...
 NEXT_PUBLIC_FB_APP_ID=1:...
+IMGBB_API_KEY=your-imgbb-key
 FIREBASE_SERVICE_ACCOUNT={"type":"service_account","project_id":"your-project",...}
 NEXT_PUBLIC_SITE_URL=https://your-app.vercel.app
 ```
@@ -96,7 +96,7 @@ Firebase Console → **Authentication → Settings → Authorized domains** → 
 ```bash
 npm i -g firebase-tools
 firebase login
-firebase deploy --only firestore:rules,storage:rules --project your-project
+firebase deploy --only firestore:rules --project your-project
 ```
 
 **How it switches on:** the data layer (`lib/posts.js`) reads Firestore when `FIREBASE_SERVICE_ACCOUNT` is present, otherwise uses bundled data. No code changes needed.
@@ -108,9 +108,12 @@ firebase deploy --only firestore:rules,storage:rules --project your-project
 Open **`https://your-app.vercel.app/admin`**
 
 1. Sign in with the Firebase Auth user you created (email + password).
+   The panel has three tabs: **📰 Posts · 📢 Flash News · ⚙️ Site Settings**.
 2. **+ নতুন খবর** → write headline, slug (auto), excerpt, HTML content, pick categories, tags, status (draft/published), upload/paste a featured image.
-3. **Publish** → appears on the homepage within ~60 s (ISR) or instantly after a refresh of the post page.
+3. **Publish** → appears on the homepage within ~60 s (ISR) or instantly after a refresh of the post page. Featured images are uploaded to **ImgBB** and only the URL is stored in Firestore.
 4. Edit / Delete / View from the list, which also shows totals and search.
+5. **📢 Flash News** — add / edit / reorder / hide the ticker items shown under the logo (Firestore `flash`). If empty, the bar auto-shows your latest headlines.
+6. **⚙️ Site Settings** — site name, Bengali tagline, contact email, address and social URLs (Firestore `settings/site`).
 
 Security: Firestore rules allow public read of published posts and writes only for signed-in editors; `noindex` on `/admin`; not linked in the public menu.
 
@@ -131,7 +134,7 @@ lib/         config · format · posts (data layer) · firebase-client · fireba
 data/        posts.json (1,469) · artwork.json
 public/uploads/               # 1,200+ images, logo, banner
 scripts/seed-firestore.mjs
-firestore.rules · storage.rules · firebase.json · vercel.json · .env.example
+firestore.rules · firebase.json · vercel.json · .env.example
 ```
 
 ## 6 · After going live
