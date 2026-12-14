@@ -15,15 +15,29 @@ export class AdminApiError extends Error {
 }
 
 function getAdminApp() {
-  const projectId = process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
-  const publicProjectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-  const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
-  if (!projectId || !clientEmail || !privateKey) {
-    throw new Error("Missing Firebase Admin credentials. Configure FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY on Vercel.");
-  }
+  const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
+  const publicProjectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim();
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
+  const privateKey = process.env.FIREBASE_PRIVATE_KEY
+    ?.trim()
+    .replace(/^['\"]|['\"]$/g, "")
+    .replaceAll("\\n", "\n")
+    .replace(/\r\n/g, "\n");
+  const missing = [
+    !projectId && "FIREBASE_PROJECT_ID",
+    !clientEmail && "FIREBASE_CLIENT_EMAIL",
+    !privateKey && "FIREBASE_PRIVATE_KEY",
+  ].filter(Boolean);
+  if (missing.length) throw new Error(`Missing or empty server variables: ${missing.join(", ")}.`);
   if (publicProjectId && projectId !== publicProjectId) {
-    throw new Error("FIREBASE_PROJECT_ID must match NEXT_PUBLIC_FIREBASE_PROJECT_ID.");
+    throw new Error("FIREBASE_PROJECT_ID does not equal NEXT_PUBLIC_FIREBASE_PROJECT_ID.");
+  }
+  if (!privateKey?.includes("-----BEGIN PRIVATE KEY-----") || !privateKey.includes("-----END PRIVATE KEY-----")) {
+    throw new Error("FIREBASE_PRIVATE_KEY is not a PEM private key. Use the private_key value from the service-account JSON.");
+  }
+  const serviceAccountProjectId = clientEmail?.match(/@([a-z0-9-]+)\.iam\.gserviceaccount\.com$/i)?.[1];
+  if (serviceAccountProjectId && projectId !== serviceAccountProjectId) {
+    throw new Error("FIREBASE_CLIENT_EMAIL belongs to a different Google Cloud project than FIREBASE_PROJECT_ID.");
   }
 
   const existing = getApps()[0];
@@ -44,8 +58,18 @@ export async function requireAdmin(request: Request): Promise<{ uid: string; ema
   try {
     adminApp = getAdminApp();
   } catch (error) {
-    console.error("Firebase Admin initialization failed", error);
-    throw new AdminApiError("Firebase Admin server settings are missing or mismatched. Check FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY in Vercel; the project ID must match the public Firebase project.", 503);
+    const detail = error instanceof Error ? error.message : "Unknown Firebase Admin initialization error.";
+    console.error("Firebase Admin initialization failed", { detail });
+    if (detail.startsWith("Missing or empty server variables:")) {
+      throw new AdminApiError(`${detail} Make sure these variables are enabled for this Vercel environment, then redeploy.`, 503);
+    }
+    if (detail.includes("does not equal NEXT_PUBLIC_FIREBASE_PROJECT_ID") || detail.includes("belongs to a different Google Cloud project")) {
+      throw new AdminApiError(detail, 503);
+    }
+    if (detail.includes("FIREBASE_PRIVATE_KEY")) {
+      throw new AdminApiError(`${detail} Paste only the private_key value from the service-account JSON; do not include JSON quotes.`, 503);
+    }
+    throw new AdminApiError("Firebase Admin could not initialize the service account. Check that FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY come from the same Firebase project's service-account JSON; see Vercel Function Logs for the parsing detail.", 503);
   }
 
   let decoded;
