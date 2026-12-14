@@ -1,148 +1,39 @@
-# Gram Bangla — Next.js + Firebase + Vercel
+# Sarenga Admin Website
 
-Bengali news portal rebuilt on **Next.js 14** with a **Firebase** backend and a built-in **admin panel (newsroom)**. Design mirrors grambangla.in exactly — red `#BA1818`, Heebo/Arimo type, flash marquee, hero band, 3-column cards.
+A private Next.js administration panel for the Sarenga Android app. It supports Firebase Google and Email/Password sign-in, and manages the Firestore collections `articles`, `schemes`, `communities`, and `notices`. Article-image uploads go through a server-only ImgBB API route.
 
-Runs instantly with zero config (1,469 posts + 1,200 images bundled). Add Firebase env vars to switch to live database.
+## Deploy to Vercel
 
----
+Vercel deploys through a connected Git repository or the Vercel CLI. This archive contains only the website, so after extracting it:
 
-## 1 · Local run
+- If you put these files in their own GitHub repository, Vercel's **Root Directory** is the repository root (`.`).
+- If you use the full Sarenga repository, set **Root Directory** to `web`.
+- Framework: Next.js. Install: `npm ci`. Build: `npm run build`. Node.js: 20.9 or newer.
 
-```bash
-npm install
-npm run dev            # http://localhost:3000
+Before the first deployment:
+
+1. In Firebase Console, register a **Web app** for the same Firebase project and enable **Authentication → Sign-in method → Google and Email/Password**.
+2. Add the web app's public configuration to Vercel. Use the exact variable names from `.env.example`: `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, and `NEXT_PUBLIC_FIREBASE_APP_ID`.
+3. Add these **server-only** values to Vercel: `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` from a Firebase service account, plus `IMGBB_API_KEY` from ImgBB. Do not prefix these server values with `NEXT_PUBLIC_` and never commit their real values.
+4. Add the deployed Vercel hostname (and any custom hostname) under Firebase Authentication **Authorized domains**.
+5. Provision the first administrator. Create/sign in the intended Firebase Authentication account, copy its UID, then use Firebase Console or a trusted Firebase Admin SDK script to set `users/{uid}.role` to the exact string `Admin`. The website displays the UID when access is denied. Do not assign roles through the browser or Android app.
+6. Redeploy after setting the environment variables.
+
+Every protected API request verifies the Firebase ID token and checks the Firestore role. The Firebase Admin private key and ImgBB API key remain on the server. Article images accept JPEG, PNG, WebP, or GIF files up to 4 MB.
+
+## Local checks
+
+```sh
+cp .env.example .env.local
+# Fill in Firebase web, Firebase Admin, and ImgBB values in .env.local.
+npm ci
+npm run typecheck
+npm run build
+npm run dev
 ```
 
-| Route | Purpose |
-|---|---|
-| `/` | Homepage |
-| `/post/[slug]` | Article |
-| `/category/জেলা` | Category |
-| `/blog` | All news |
-| `/search?q=হাওড়া` | Search |
-| **`/admin`** | **Admin panel (newsroom)** |
-| `/api/posts` | Public JSON API |
-| `/api/health` | Status |
+`.env.local` is ignored by Git. Use real credentials only in your local ignored environment or in Vercel's environment-variable settings. No Firebase/ImgBB credentials are included in this archive.
 
----
+## Admin access model
 
-## 2 · Deploy to Vercel (5 minutes)
-
-### Step A — Push the project to GitHub
-
-Unzip and push (this ZIP excludes `node_modules`):
-
-```bash
-cd grambangla-next
-git init
-git add .
-git commit -m "Gram Bangla Next.js"
-git branch -M main
-git remote add origin https://github.com/YOURNAME/grambangla-next.git
-git push -u origin main
-```
-
-### Step B — Import in Vercel
-
-1. [vercel.com/new](https://vercel.com/new) → **Import** your repo.
-2. Framework is auto-detected as **Next.js** — leave all build settings default.
-3. Click **Deploy**. Done — the site works immediately with bundled content.
-
-`vercel.json` is included (region `bom1` Mumbai, long-cache headers for `/uploads`).
-
----
-
-## 3 · Enable Firebase (admin panel + live database)
-
-### 3.1 Create the project
-1. [console.firebase.google.com](https://console.firebase.google.com) → **Add project**.
-2. **Firestore Database** → Create → **Production mode** → region `asia-south1`.
-3. **Authentication** → Get started → enable **Email/Password** → **Users → Add user** (this is your editor login).
-
-**Roles live in Firestore → `users`.** The first time an account signs in at `/admin`, a
-`users/{uid}` document is created automatically with `role: "pending"`. Open that document and
-change `role` to `editor` or `admin` — then reload `/admin`. (Admins can also change roles from
-the 👥 Users tab in the panel.)
-4. **ImgBB** (for image uploads — **Firebase Storage is NOT used**): sign in at [api.imgbb.com](https://api.imgbb.com/) → **Get API key** → add it as `IMGBB_API_KEY` on Vercel.
-
-### 3.2 Get credentials
-- **Web config:** Project settings → Your apps → Web app `</>` →
-  `apiKey`, `authDomain`, `projectId`, `messagingSenderId`, `appId`
-- **Admin key:** Project settings → **Service accounts** → Generate new private key → copy the whole JSON to one line.
-
-### 3.3 Add Vercel environment variables
-Vercel → your project → **Settings → Environment Variables** — add all of these (for Production + Preview):
-
-```
-NEXT_PUBLIC_FB_API_KEY=AIza...
-NEXT_PUBLIC_FB_AUTH_DOMAIN=your-project.firebaseapp.com
-NEXT_PUBLIC_FB_PROJECT_ID=your-project
-NEXT_PUBLIC_FB_SENDER_ID=...
-NEXT_PUBLIC_FB_APP_ID=1:...
-IMGBB_API_KEY=your-imgbb-key
-FIREBASE_SERVICE_ACCOUNT={"type":"service_account","project_id":"your-project",...}
-NEXT_PUBLIC_SITE_URL=https://your-app.vercel.app
-```
-
-Then **Redeploy** (Deployments → ⋯ → Redeploy).
-
-### 3.4 Import the 1,469 posts into Firestore (once, from your computer)
-```bash
-cp .env.example .env.local     # fill in FIREBASE_SERVICE_ACCOUNT
-npm install
-npm run seed
-```
-
-### 3.5 Authorize your Vercel domain
-Firebase Console → **Authentication → Settings → Authorized domains** → **Add domain** → `your-app.vercel.app`
-(without this, login from the deployed site is blocked).
-
-### 3.6 Deploy security rules (once)
-```bash
-npm i -g firebase-tools
-firebase login
-firebase deploy --only firestore:rules --project your-project
-```
-
-**How it switches on:** the data layer (`lib/posts.js`) reads Firestore when `FIREBASE_SERVICE_ACCOUNT` is present, otherwise uses bundled data. No code changes needed.
-
----
-
-## 4 · Using the admin panel
-
-Open **`https://your-app.vercel.app/admin`**
-
-1. Sign in with the Firebase Auth user you created (email + password).
-   The panel has three tabs: **📰 Posts · 📢 Flash News · ⚙️ Site Settings**.
-2. **+ নতুন খবর** → write headline, slug (auto), excerpt, HTML content, pick categories, tags, status (draft/published), upload/paste a featured image.
-3. **Publish** → appears on the homepage within ~60 s (ISR) or instantly after a refresh of the post page. Featured images are uploaded to **ImgBB** and only the URL is stored in Firestore.
-4. Edit / Delete / View from the list, which also shows totals and search.
-5. **📢 Flash News** — add / edit / reorder / hide the ticker items shown under the logo (Firestore `flash`). If empty, the bar auto-shows your latest headlines.
-6. **⚙️ Site Settings** — site name, Bengali tagline, contact email, address and social URLs (Firestore `settings/site`).
-
-Security: Firestore rules allow public read of published posts and writes only for signed-in editors; `noindex` on `/admin`; not linked in the public menu.
-
----
-
-## 5 · Project structure
-
-```
-app/
-  layout.js · page.js          # shell + homepage
-  post/[slug]/                 # article page
-  category/[slug]/ · blog/ · search/
-  [page]/                      # about, contact, privacy, terms, disclaimer
-  admin/                       # 🔐 newsroom
-  api/posts · api/health
-components/  Header · HeroSlider · PostCard · Sidebar · Footer · AdminApp
-lib/         config · format · posts (data layer) · firebase-client · firebase-admin
-data/        posts.json (1,469) · artwork.json
-public/uploads/               # 1,200+ images, logo, banner
-scripts/seed-firestore.mjs
-firestore.rules · firebase.json · vercel.json · .env.example
-```
-
-## 6 · After going live
-- Set `NEXT_PUBLIC_SITE_URL` to your real domain (sitemap + share links).
-- Submit `/sitemap.xml` in Google Search Console.
-- Add custom domain in Vercel → then add it to Firebase Authorized domains too.
+The UI and server API are protected independently. Signing into Firebase is not sufficient: the Firebase Auth UID must have a Firestore document `users/{uid}` with `role` exactly `Admin`. Role assignment is intentionally not offered in this site. Admin SDK operations bypass Firestore rules, so keep the API's ID-token and Firestore-role checks enabled.
