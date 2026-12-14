@@ -10,7 +10,7 @@ Vercel deploys through a connected Git repository or the Vercel CLI. This archiv
 - If you use the full Sarenga repository, set **Root Directory** to `web`.
 - Framework: Next.js. Install: `npm ci`. Build: `npm run build`. Node.js: 20.9 or newer.
 
-The included `vercel.json` pins the deployment framework to Next.js and intentionally does not set a static `outputDirectory`. This prevents treating the admin app and its API routes as a plain static `public` folder.
+The included `vercel.json` pins the deployment framework to Next.js and intentionally does not set a static `outputDirectory`. This prevents treating the admin app and its API routes as a plain static `public` folder. Keep `package-lock.json` committed and use `npm ci`; it resolves Firebase Auth and Firebase App against one shared `@firebase/app` instance.
 
 Before the first deployment:
 
