@@ -1,5 +1,6 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
+import { getDatabaseWithUrl } from "firebase-admin/database";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { NextResponse } from "next/server";
 
@@ -47,6 +48,32 @@ function getAdminApp() {
 
 export function adminDb() {
   return getFirestore(getAdminApp());
+}
+
+/** Admin-only RTDB access used to keep each Firestore community's join/post policy in sync. */
+export function adminRtdb() {
+  const projectId = process.env.FIREBASE_PROJECT_ID?.trim() || process.env.FIREBASE_ADMIN_PROJECT_ID?.trim();
+  const databaseUrl = process.env.FIREBASE_DATABASE_URL?.trim()
+    || process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL?.trim()
+    || (projectId === "testpro-80599" ? "https://testpro-80599-default-rtdb.europe-west1.firebasedatabase.app" : "");
+  if (!databaseUrl) {
+    throw new AdminApiError(
+      "Realtime Database URL is missing. Set FIREBASE_DATABASE_URL to the Database URL from Firebase Console.",
+      503,
+    );
+  }
+  if (!databaseUrl.startsWith("https://")) {
+    throw new AdminApiError("FIREBASE_DATABASE_URL must be the HTTPS Realtime Database URL from Firebase Console.", 503);
+  }
+  try {
+    return getDatabaseWithUrl(databaseUrl, getAdminApp());
+  } catch (error) {
+    console.error("Firebase Realtime Database initialization failed", error);
+    throw new AdminApiError(
+      "Could not initialize Realtime Database. Confirm FIREBASE_DATABASE_URL points to this project and the service account can access Realtime Database.",
+      503,
+    );
+  }
 }
 
 export async function requireAdmin(request: Request): Promise<{ uid: string; email: string | null }> {

@@ -1,12 +1,26 @@
 import { NextResponse } from "next/server";
 import { adminDb, apiErrorResponse, requireAdmin } from "@/lib/firebase-admin";
 import { ContentValidationError } from "@/lib/content-validation";
-import { asCollectionName, validateAndConvert, validateReferences } from "@/lib/server-content";
+import { asCollectionName, removeCommunityPolicy, serializeRecord, syncCommunityPolicy, validateAndConvert, validateReferences } from "@/lib/server-content";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Context = { params: Promise<{ collection: string; id: string }> };
+
+export async function GET(request: Request, context: Context) {
+  try {
+    await requireAdmin(request);
+    const { collection: raw, id } = await context.params;
+    const collection = asCollectionName(raw);
+    if (!collection) return NextResponse.json({ error: "Unknown content collection." }, { status: 404 });
+    const snapshot = await adminDb().collection(collection).doc(id).get();
+    if (!snapshot.exists) return NextResponse.json({ error: "Record not found." }, { status: 404 });
+    return NextResponse.json({ item: serializeRecord(snapshot.id, snapshot.data() as Record<string, unknown>) });
+  } catch (error) {
+    return apiErrorResponse(error);
+  }
+}
 
 export async function PATCH(request: Request, context: Context) {
   try {
@@ -17,10 +31,27 @@ export async function PATCH(request: Request, context: Context) {
     let body: unknown;
     try { body = await request.json(); } catch { return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 }); }
     const reference = adminDb().collection(collection).doc(id);
-    if (!(await reference.get()).exists) return NextResponse.json({ error: "Record not found." }, { status: 404 });
+    const existing = await reference.get();
+    if (!existing.exists) return NextResponse.json({ error: "Record not found." }, { status: 404 });
     const data = validateAndConvert(collection, body);
     await validateReferences(collection, data);
-    await reference.set(data);
+    if (collection === "communities") {
+      await syncCommunityPolicy(id, data);
+      try {
+        await reference.set(data);
+      } catch (error) {
+        const oldData = existing.data() as Record<string, unknown>;
+        try {
+          await syncCommunityPolicy(id, oldData);
+        } catch (rollbackError) {
+          await removeCommunityPolicy(id).catch(() => undefined);
+          console.error("Could not restore the previous community policy after Firestore update failed", rollbackError);
+        }
+        throw error;
+      }
+    } else {
+      await reference.set(data);
+    }
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (error instanceof ContentValidationError) return NextResponse.json({ error: error.message }, { status: 400 });
@@ -35,8 +66,22 @@ export async function DELETE(request: Request, context: Context) {
     const collection = asCollectionName(raw);
     if (!collection) return NextResponse.json({ error: "Unknown content collection." }, { status: 404 });
     const reference = adminDb().collection(collection).doc(id);
-    if (!(await reference.get()).exists) return NextResponse.json({ error: "Record not found." }, { status: 404 });
-    await reference.delete();
+    const existing = await reference.get();
+    if (!existing.exists) return NextResponse.json({ error: "Record not found." }, { status: 404 });
+    if (collection === "communities") {
+      await removeCommunityPolicy(id);
+      try {
+        await reference.delete();
+      } catch (error) {
+        const oldData = existing.data() as Record<string, unknown>;
+        await syncCommunityPolicy(id, oldData).catch((rollbackError) => {
+          console.error("Could not restore a community policy after Firestore delete failed", rollbackError);
+        });
+        throw error;
+      }
+    } else {
+      await reference.delete();
+    }
     return NextResponse.json({ ok: true });
   } catch (error) {
     return apiErrorResponse(error);

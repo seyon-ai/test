@@ -3,10 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
-import ContentEditor from "./ContentEditor";
 import { adminRequest } from "@/lib/admin-request";
 import { getClientAuth } from "@/lib/firebase-client";
-import { collections, emptyDraft, recordTitle, type CollectionName, type Draft } from "@/lib/content-model";
+import { collections, recordTitle, type CollectionName, type Draft } from "@/lib/content-model";
 
 type AdminRecord = Draft & { id: string };
 type AccessState = "checking" | "denied" | "ready";
@@ -34,10 +33,9 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [syncingPolicies, setSyncingPolicies] = useState(false);
   const [notice, setNotice] = useState<{ text: string; type: "error" | "success" } | null>(null);
   const [search, setSearch] = useState("");
-  const [editor, setEditor] = useState<{ draft: Draft; editing: boolean } | null>(null);
   const listRequestSequence = useRef(0);
 
   const verifyRole = useCallback(async (user: User) => {
@@ -78,6 +76,12 @@ export default function AdminDashboard() {
     }
     return () => { active = false; unsubscribe?.(); };
   }, [router, verifyRole]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get("collection");
+    if (collections.some((item) => item.id === fromUrl)) setCollection(fromUrl as CollectionName);
+  }, []);
 
   const loadRecords = useCallback(async (cursor: string | null = null) => {
     if (access !== "ready") return;
@@ -124,38 +128,30 @@ export default function AdminDashboard() {
 
   function startCreate() {
     setNotice(null);
-    setEditor({ draft: emptyDraft(collection), editing: false });
+    router.push(`/admin/editor?collection=${encodeURIComponent(collection)}`);
   }
 
   function startEdit(record: AdminRecord) {
     setNotice(null);
-    setEditor({ draft: { ...record }, editing: true });
+    router.push(`/admin/editor?collection=${encodeURIComponent(collection)}&id=${encodeURIComponent(record.id)}`);
   }
 
-  async function saveRecord(draft: Draft) {
-    setSaving(true);
+  async function syncCommunityPolicies() {
+    setSyncingPolicies(true);
     setNotice(null);
     try {
-      const payload = { ...draft };
-      const id = typeof payload.id === "string" ? payload.id : "";
-      delete payload.id;
-      const response = id
-        ? await adminRequest(`/api/admin/${collection}/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(payload) })
-        : await adminRequest(`/api/admin/${collection}`, { method: "POST", body: JSON.stringify(payload) });
-      const result = await response.json().catch(() => ({})) as { id?: string; error?: string };
-      if (!response.ok) throw new Error(result.error ?? "Could not save this record.");
-      const savedId = id || result.id;
-      if (!savedId) throw new Error("The record was saved, but the server did not return its document ID.");
-      const savedRecord = { ...payload, id: savedId } as AdminRecord;
-      setRecords((current) => current.some((record) => record.id === savedId)
-        ? current.map((record) => record.id === savedId ? savedRecord : record)
-        : [savedRecord, ...current]);
-      setEditor(null);
-      setNotice({ text: `${singular.charAt(0).toUpperCase()}${singular.slice(1)} saved successfully.`, type: "success" });
+      const response = await adminRequest("/api/admin/community-policies/sync", { method: "POST" });
+      const result = await response.json().catch(() => ({})) as { synced?: number; skipped?: number; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Could not sync community join policies.");
+      const skipped = result.skipped ?? 0;
+      setNotice({
+        text: `Realtime Database policies synced for ${result.synced ?? 0} communities${skipped ? `; ${skipped} invalid record(s) were skipped` : ""}. New and edited communities sync automatically.`,
+        type: "success",
+      });
     } catch (error) {
-      setNotice({ text: error instanceof Error ? error.message : "Could not save this record.", type: "error" });
+      setNotice({ text: error instanceof Error ? error.message : "Could not sync community join policies.", type: "error" });
     } finally {
-      setSaving(false);
+      setSyncingPolicies(false);
     }
   }
 
@@ -187,7 +183,7 @@ export default function AdminDashboard() {
       <div className="brand"><div className="brand-mark">S</div><div><div className="brand-name">Sarenga</div><div className="brand-caption">Admin workspace</div></div></div>
       <div className="nav-label">Content</div>
       <nav className="nav-list" aria-label="Content collections">
-        {collections.map((item) => <button key={item.id} className={`nav-item${collection === item.id ? " active" : ""}`} disabled={saving} onClick={() => { setEditor(null); setCollection(item.id); setSearch(""); setNotice(null); }}><span>{navGlyph[item.id]}</span><span>{item.label}</span><span className="nav-count">›</span></button>)}
+        {collections.map((item) => <button key={item.id} className={`nav-item${collection === item.id ? " active" : ""}`} onClick={() => { setCollection(item.id); setSearch(""); setNotice(null); router.replace(`/admin?collection=${item.id}`, { scroll: false }); }}><span>{navGlyph[item.id]}</span><span>{item.label}</span><span className="nav-count">›</span></button>)}
       </nav>
       <div className="sidebar-bottom">
         <div className="admin-user"><div className="avatar">{(identity?.displayName ?? identity?.email ?? "A").slice(0, 1).toUpperCase()}</div><div><strong>{identity?.displayName || "Administrator"}</strong><br /><span style={{ color: "#b9c9bf" }}>{identity?.email ?? "Firebase account"}</span></div></div>
@@ -198,7 +194,7 @@ export default function AdminDashboard() {
     <main className="main">
       <header className="topbar"><div className="crumb">Sarenga <span style={{ padding: "0 7px", color: "#b8c1ba" }}>/</span><strong>{selectedLabel}</strong></div><div className="top-actions"><span className="online"><i className="online-dot" /> Admin verified</span><button className="button button-quiet" onClick={() => void loadRecords()} disabled={loading || loadingMore} aria-label="Refresh list">↻</button></div></header>
       <div className="content">
-        <div className="page-heading"><div><div className="eyebrow">District directory</div><h1 className="page-title">{selectedLabel}</h1><p className="page-subtitle">Create, review, and publish {singular} records to the Sarenga app.</p></div><button className="button button-primary" onClick={startCreate}>＋ &nbsp; New {singular}</button></div>
+        <div className="page-heading"><div><div className="eyebrow">District directory</div><h1 className="page-title">{selectedLabel}</h1><p className="page-subtitle">Create, review, and publish {singular} records to the Sarenga app.</p></div><div className="page-actions">{collection === "communities" && <button className="button button-secondary" onClick={() => void syncCommunityPolicies()} disabled={syncingPolicies}>{syncingPolicies ? <><span className="spinner" /> Syncing…</> : "↻  Sync join policies"}</button>}<button className="button button-primary" onClick={startCreate}>＋ &nbsp; New {singular}</button></div></div>
         {notice && <div className={`notice ${notice.type}`} role="status">{notice.text}</div>}
         <div className="stats">
           <div className="stat-card"><div className="stat-icon">▤</div><div><div className="stat-value">{loading ? "—" : records.length}</div><div className="stat-label">Loaded records</div></div></div>
@@ -216,9 +212,8 @@ export default function AdminDashboard() {
               })}</tbody></table></div>}
           {!loading && nextCursor && <div style={{ display: "flex", justifyContent: "center", padding: 14, borderTop: "1px solid var(--line)" }}><button className="button button-secondary" onClick={() => void loadRecords(nextCursor)} disabled={loadingMore}>{loadingMore ? <><span className="spinner" /> Loading…</> : "Load more records"}</button></div>}
         </section>
-        <p className="small-label" style={{ margin: "14px 2px 0" }}>Catalog writes use the server-side Firebase Admin SDK and are authorized only after the Firestore <code>users/{uid}.role</code> check. Community membership and chat are not managed here.</p>
+        <p className="small-label" style={{ margin: "14px 2px 0" }}>Catalog writes use the server-side Firebase Admin SDK and are authorized only after the Firestore <code>users/{uid}.role</code> check. Community visibility/posting policies sync to RTDB; member management and chat moderation remain outside this panel.</p>
       </div>
     </main>
-    {editor && <ContentEditor key={`${collection}-${editor.editing ? String(editor.draft.id ?? "edit") : "new"}`} collection={collection} initial={editor.draft} editing={editor.editing} saving={saving} onClose={() => setEditor(null)} onSave={saveRecord} />}
   </div>;
 }

@@ -2,7 +2,7 @@ import { FieldPath } from "firebase-admin/firestore";
 import { NextResponse } from "next/server";
 import { adminDb, apiErrorResponse, requireAdmin } from "@/lib/firebase-admin";
 import { ContentValidationError } from "@/lib/content-validation";
-import { asCollectionName, serializeRecord, validateAndConvert, validateReferences } from "@/lib/server-content";
+import { asCollectionName, removeCommunityPolicy, serializeRecord, syncCommunityPolicy, validateAndConvert, validateReferences } from "@/lib/server-content";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,6 +39,19 @@ export async function POST(request: Request, context: Context) {
     try { body = await request.json(); } catch { return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 }); }
     const data = validateAndConvert(collection, body);
     await validateReferences(collection, data);
+    if (collection === "communities") {
+      const reference = adminDb().collection(collection).doc();
+      await syncCommunityPolicy(reference.id, data);
+      try {
+        await reference.set(data);
+      } catch (error) {
+        await removeCommunityPolicy(reference.id).catch((cleanupError) => {
+          console.error("Could not roll back a community policy after Firestore create failed", cleanupError);
+        });
+        throw error;
+      }
+      return NextResponse.json({ id: reference.id }, { status: 201 });
+    }
     const reference = await adminDb().collection(collection).add(data);
     return NextResponse.json({ id: reference.id }, { status: 201 });
   } catch (error) {

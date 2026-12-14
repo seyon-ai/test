@@ -1,6 +1,6 @@
 import { Timestamp } from "firebase-admin/firestore";
 import type { CollectionName, Draft } from "./content-model";
-import { adminDb, serializeFirestore } from "./firebase-admin";
+import { AdminApiError, adminDb, adminRtdb, serializeFirestore } from "./firebase-admin";
 import { ContentValidationError, validateContent } from "./content-validation";
 
 const allowed: CollectionName[] = ["articles", "schemes", "communities", "notices"];
@@ -15,6 +15,39 @@ export function validateAndConvert(collection: CollectionName, value: unknown): 
   }
   if (collection === "communities") data.memberCount = Number(data.memberCount ?? 0);
   return data;
+}
+
+export async function syncCommunityPolicy(id: string, data: Draft): Promise<void> {
+  if (!id || /[.#$\[\]\/]/.test(id)) throw new ContentValidationError("Community document ID contains characters that Realtime Database cannot use.");
+  const visibility = data.visibility;
+  const postingRule = data.postingRule;
+  if (!["public", "invitationOnly"].includes(String(visibility)) || !["adminOnly", "selectedMembers", "everyone"].includes(String(postingRule))) {
+    throw new ContentValidationError("Community visibility and posting policy must be valid before syncing.");
+  }
+  try {
+    await adminRtdb().ref(`communityPolicies/${id}`).set({ visibility, postingRule });
+  } catch (error) {
+    if (error instanceof AdminApiError) throw error;
+    console.error("Realtime Database community-policy write failed", error);
+    throw new AdminApiError(
+      "Could not sync this community's policy to Realtime Database. Verify FIREBASE_DATABASE_URL and the service account's Realtime Database access.",
+      503,
+    );
+  }
+}
+
+export async function removeCommunityPolicy(id: string): Promise<void> {
+  if (!id || /[.#$\[\]\/]/.test(id)) throw new ContentValidationError("Community document ID contains characters that Realtime Database cannot use.");
+  try {
+    await adminRtdb().ref(`communityPolicies/${id}`).remove();
+  } catch (error) {
+    if (error instanceof AdminApiError) throw error;
+    console.error("Realtime Database community-policy delete failed", error);
+    throw new AdminApiError(
+      "Could not remove this community's Realtime Database policy. Verify FIREBASE_DATABASE_URL and the service account's Realtime Database access.",
+      503,
+    );
+  }
 }
 
 export async function validateReferences(collection: CollectionName, data: Draft): Promise<void> {
