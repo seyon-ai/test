@@ -15,22 +15,22 @@ export class AdminApiError extends Error {
 }
 
 function getAdminApp() {
-  const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
+  const projectId = process.env.FIREBASE_PROJECT_ID?.trim() || process.env.FIREBASE_ADMIN_PROJECT_ID?.trim();
   const publicProjectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim();
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
-  const privateKey = process.env.FIREBASE_PRIVATE_KEY
-    ?.trim()
-    .replace(/^['\"]|['\"]$/g, "")
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim() || process.env.FIREBASE_ADMIN_CLIENT_EMAIL?.trim();
+  const rawPrivateKey = process.env.FIREBASE_PRIVATE_KEY?.trim() || process.env.FIREBASE_ADMIN_PRIVATE_KEY?.trim();
+  const privateKey = rawPrivateKey
+    ?.replace(/^['\"]|['\"]$/g, "")
     .replaceAll("\\n", "\n")
     .replace(/\r\n/g, "\n");
   const missing = [
-    !projectId && "FIREBASE_PROJECT_ID",
-    !clientEmail && "FIREBASE_CLIENT_EMAIL",
-    !privateKey && "FIREBASE_PRIVATE_KEY",
+    !projectId && "FIREBASE_PROJECT_ID (or FIREBASE_ADMIN_PROJECT_ID)",
+    !clientEmail && "FIREBASE_CLIENT_EMAIL (or FIREBASE_ADMIN_CLIENT_EMAIL)",
+    !privateKey && "FIREBASE_PRIVATE_KEY (or FIREBASE_ADMIN_PRIVATE_KEY)",
   ].filter(Boolean);
   if (missing.length) throw new Error(`Missing or empty server variables: ${missing.join(", ")}.`);
   if (publicProjectId && projectId !== publicProjectId) {
-    throw new Error("FIREBASE_PROJECT_ID does not equal NEXT_PUBLIC_FIREBASE_PROJECT_ID.");
+    throw new Error("FIREBASE_PROJECT_ID (or FIREBASE_ADMIN_PROJECT_ID) does not equal NEXT_PUBLIC_FIREBASE_PROJECT_ID.");
   }
   if (!privateKey?.includes("-----BEGIN PRIVATE KEY-----") || !privateKey.includes("-----END PRIVATE KEY-----")) {
     throw new Error("FIREBASE_PRIVATE_KEY is not a PEM private key. Use the private_key value from the service-account JSON.");
