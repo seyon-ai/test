@@ -1,4 +1,4 @@
-import { cert, getApps, initializeApp } from "firebase-admin/app";
+import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { NextResponse } from "next/server";
@@ -15,15 +15,19 @@ export class AdminApiError extends Error {
 }
 
 function getAdminApp() {
-  const existing = getApps()[0];
-  if (existing) return existing;
-
   const projectId = process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+  const publicProjectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
   const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
   const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
   if (!projectId || !clientEmail || !privateKey) {
     throw new Error("Missing Firebase Admin credentials. Configure FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY on Vercel.");
   }
+  if (publicProjectId && projectId !== publicProjectId) {
+    throw new Error("FIREBASE_PROJECT_ID must match NEXT_PUBLIC_FIREBASE_PROJECT_ID.");
+  }
+
+  const existing = getApps()[0];
+  if (existing) return existing;
   return initializeApp({ credential: cert({ projectId, clientEmail, privateKey }), projectId });
 }
 
@@ -36,11 +40,31 @@ export async function requireAdmin(request: Request): Promise<{ uid: string; ema
   const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
   if (!token) throw new AdminApiError("Sign in is required.", 401);
 
+  let adminApp: App;
+  try {
+    adminApp = getAdminApp();
+  } catch (error) {
+    console.error("Firebase Admin initialization failed", error);
+    throw new AdminApiError("Firebase Admin server settings are missing or mismatched. Check FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY in Vercel; the project ID must match the public Firebase project.", 503);
+  }
+
   let decoded;
   try {
-    decoded = await getAuth(getAdminApp()).verifyIdToken(token, true);
-  } catch {
-    throw new AdminApiError("Your sign-in expired. Sign in again.", 401);
+    decoded = await getAuth(adminApp).verifyIdToken(token, true);
+  } catch (error) {
+    const code = (error as { code?: string })?.code ?? "unknown";
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("Firebase ID-token verification failed", { code, message });
+    if (code === "auth/id-token-expired") {
+      throw new AdminApiError("Your Firebase ID token has expired. Sign in again.", 401);
+    }
+    if (code === "auth/id-token-revoked") {
+      throw new AdminApiError("This Firebase sign-in was revoked. Sign in again.", 401);
+    }
+    if (code === "auth/argument-error" || code === "auth/invalid-id-token") {
+      throw new AdminApiError("Firebase rejected this token. Confirm the web app and Firebase Admin service account use the same project, then sign in again.", 401);
+    }
+    throw new AdminApiError("The server could not verify this Firebase sign-in. Check the Firebase Admin service-account key and project in Vercel logs.", 503);
   }
 
   let userDoc;

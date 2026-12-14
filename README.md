@@ -16,7 +16,7 @@ Before the first deployment:
 
 1. In Firebase Console, register a **Web app** for the same Firebase project and enable **Authentication → Sign-in method → Google and Email/Password**.
 2. Add the web app's public configuration to Vercel. Use the exact variable names from `.env.example`: `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, and `NEXT_PUBLIC_FIREBASE_APP_ID`.
-3. Add these **server-only** values to Vercel: `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` from a Firebase service account, plus `IMGBB_API_KEY` from ImgBB. Do not prefix these server values with `NEXT_PUBLIC_` and never commit their real values.
+3. Add these **server-only** values to Vercel: `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` from a Firebase service account, plus `IMGBB_API_KEY` from ImgBB. `FIREBASE_PROJECT_ID` must equal `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, and the service account must belong to that same project. Do not prefix these server values with `NEXT_PUBLIC_` and never commit their real values.
 4. Add the deployed Vercel hostname (and any custom hostname) under Firebase Authentication **Authorized domains**.
 5. Provision the first administrator. Create/sign in the intended Firebase Authentication account, copy its UID, then use Firebase Console or a trusted Firebase Admin SDK script to set `users/{uid}.role` to the exact string `Admin`. The website displays the UID when access is denied. Do not assign roles through the browser or Android app.
 6. Redeploy after setting the environment variables.
