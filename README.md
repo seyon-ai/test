@@ -24,6 +24,11 @@ Before the first deployment:
 
 Every protected API request verifies the signed-in account and administrator access. The service-account private key and image-upload key remain on the server. Article images accept JPEG, PNG, WebP, or GIF files up to 4 MB.
 
+## Image uploads and community repair
+
+- ImgBB uploads require the server-only `IMGBB_API_KEY` in the local server environment or Vercel. The Firebase web API key is not an ImgBB key. If the ImgBB variable is absent or rejected, the editor now shows an actionable message; do not add the ImgBB key to `NEXT_PUBLIC_*` variables or source control.
+- Community repair requires the Firebase Admin service-account variables and a `FIREBASE_DATABASE_URL` for the same Firebase project. The public Firebase web configuration is not an Admin SDK credential. After configuring the server variables and deploying, open **Communities → Repair community access**, then ensure `database.rules.json` is deployed to that project.
+
 ## Community access synchronization
 
 Communities use a single main chat in the Android app. Admins manage whether each community is public or invitation-only and who may post. The website syncs those join and posting policies to Realtime Database on create/edit; **Repair community access** backfills policies for existing records. The chat rules enforce membership and posting access in Realtime Database. No live Firebase sync or access test is performed by the local editor.

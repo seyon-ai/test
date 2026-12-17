@@ -140,9 +140,7 @@ export function apiErrorResponse(error: unknown) {
       ? "Please sign in again."
       : error.status === 403
         ? "This account isn’t approved to manage the site. Ask a site owner for access."
-        : error.status >= 500
-          ? "A service is temporarily unavailable. Please try again or contact the site owner."
-          : error.message;
+        : error.message;
     return NextResponse.json({ error: message }, { status: error.status });
   }
   console.error("Admin API request failed", error);

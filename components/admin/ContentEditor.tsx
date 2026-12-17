@@ -90,7 +90,7 @@ export default function ContentEditor({ collection, initial, editing, saving, st
       setUploadMessage("Image uploaded. Save the record to publish it.");
     } catch (error) {
       console.error("Article image upload failed", error);
-      setLocalError("The image couldn’t be uploaded. Please try again.");
+      setLocalError(error instanceof Error ? error.message : "The image couldn’t be uploaded. Please try again.");
     } finally {
       setUploading(false);
       event.target.value = "";

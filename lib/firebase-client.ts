@@ -3,11 +3,13 @@
 import { getApp, getApps, initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider, type Auth } from "firebase/auth";
 
+// The Firebase Web config is public client metadata for the repository's default project.
+// Environment variables override it for a different Firebase project/deployment.
 const firebaseConfig = {
-  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
-  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "AIzaSyDCK_ZMgHzNAdciMfnLWr-500mgWuQ-nw",
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || "testpro-80599.firebaseapp.com",
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "testpro-80599",
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || "1:228668102396:web:fb24a0a78ceb9cc1d4e979",
 };
 
 let cachedAuth: Auth | undefined;
