@@ -31,7 +31,7 @@ Every protected API request verifies the signed-in account and administrator acc
 
 ## Community access synchronization
 
-Communities use a single main chat in the Android app. Admins manage whether each community is public or invitation-only and who may post. The website syncs those join and posting policies to Realtime Database on create/edit; **Repair community access** backfills policies for existing records. The chat rules enforce membership and posting access in Realtime Database. No live Firebase sync or access test is performed by the local editor.
+Communities use a single main chat in the Android app. Admins manage whether each community is public or invitation-only and who may post. The website syncs those join and posting policies to Realtime Database on create/edit; **Repair community access** backfills policies for existing records. The chat rules enforce membership and posting access in Realtime Database. The checked-in RTDB rules have an emulator regression test; this does not deploy rules or verify the live Firebase project.
 
 ## Local checks
 
@@ -42,6 +42,12 @@ npm ci
 npm run typecheck
 npm run build
 npm run dev
+```
+
+To run the RTDB rules regression test from the repository root (Firebase CLI required):
+
+```sh
+firebase emulators:exec --project demo-sarenga --only database --non-interactive "npm --prefix web run test:community-rules"
 ```
 
 `.env.local` is ignored by Git. Use real credentials only in your local ignored environment or in Vercel's environment-variable settings. No Firebase/ImgBB credentials are included in this archive.
