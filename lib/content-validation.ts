@@ -34,11 +34,12 @@ export function validateContent(collection: CollectionName, input: unknown): Dra
     if (!["public", "invitationOnly"].includes(String(data.visibility))) errors.push("Choose a valid visibility.");
     if (!["adminOnly", "selectedMembers", "everyone"].includes(String(data.postingRule))) errors.push("Choose a valid posting rule.");
     if (!Number.isInteger(Number(data.memberCount)) || Number(data.memberCount) < 0) errors.push("Member count must be a non-negative whole number.");
+    delete data.channels;
   } else if (collection === "notices") {
     if (!["announcement", "government", "community"].includes(String(data.type))) errors.push("Choose a valid notice type.");
     if (!validDate(data.publishedAt)) errors.push("Enter a valid publish date.");
     localizedRequired("title"); localizedRequired("body");
-    if (!isRecord(data.destination) || !["story", "scheme", "community"].includes(String(data.destination.type)) || !isText(data.destination.id)) errors.push("Choose a valid destination type and document ID.");
+    if (!isRecord(data.destination) || !["story", "scheme", "community"].includes(String(data.destination.type)) || !isText(data.destination.id)) errors.push("Choose a destination for this notice.");
   }
 
   if (errors.length) throw new ContentValidationError(errors.join(" "));

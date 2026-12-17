@@ -1,6 +1,6 @@
 # Sarenga Admin Website
 
-A private Next.js administration panel for the Sarenga Android app. It supports Firebase Google and Email/Password sign-in, and manages the Firestore collections `articles`, `schemes`, `communities`, and `notices`. The create/edit form opens on a dedicated, vertically scrollable `/admin/editor` page rather than inside the collection list. Community create/edit also synchronizes `visibility` and `postingRule` to the matching Realtime Database policy; use **Sync join policies** once for communities that already existed before this fix. Article-image uploads go through a server-only ImgBB API route.
+A private Next.js administration panel for the Sarenga Android app. It supports Google and email/password sign-in and manages articles, schemes, communities, and notices. The create/edit form opens on a dedicated, vertically scrollable page. Community editing keeps join and posting access settings in sync; if an existing public community still shows an access-settings message in the app, open **Communities** and choose **Repair community access** to backfill the RTDB policy. Deploy the reviewed `database.rules.json` to the same Firebase project as well. In **Notices**, use **Post a notice** to publish an announcement, government notice, or community update. Article-image uploads are handled securely by the server.
 
 ## Deploy to Vercel
 
@@ -19,10 +19,14 @@ Before the first deployment:
 3. Realtime Database URL is not a secret. The supplied project URL is in `.env.example` and is the code fallback for project `testpro-80599`. If you deploy against a different project/database instance, set `FIREBASE_DATABASE_URL` to its exact Firebase Console Realtime Database URL. The server service account must have Realtime Database access.
 4. Add the Firebase Admin service-account variables and `IMGBB_API_KEY` to Vercel. The app accepts either the canonical names `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, or the aliases `FIREBASE_ADMIN_PROJECT_ID`, `FIREBASE_ADMIN_CLIENT_EMAIL`, `FIREBASE_ADMIN_PRIVATE_KEY` (canonical values take precedence if both are set). These values must come from the same service account, and its project ID must equal `NEXT_PUBLIC_FIREBASE_PROJECT_ID`. For the private key, paste only the JSON `private_key` value (not the JSON quotes); literal `\\n` sequences and real line breaks are normalized. Enable variables for the environment you deploy (Production or Preview), then redeploy. Never prefix server secrets with `NEXT_PUBLIC_` or commit them.
 5. Add the deployed Vercel hostname (and any custom hostname) under Firebase Authentication **Authorized domains**.
-6. Provision the first administrator. Create/sign in the intended Firebase Authentication account, copy its UID, then use Firebase Console or a trusted Firebase Admin SDK script to set `users/{uid}.role` to the exact string `Admin`. The website displays the UID when access is denied. Do not assign roles through the browser or Android app.
-7. Redeploy after setting the environment variables. After signing in to the panel, open **Communities** and click **Sync join policies** once to provision Realtime Database policies for existing Firestore communities; new and edited community records sync automatically.
+6. Provision the first administrator. Create/sign in the intended account, find its UID in the trusted account-management console, then use Firebase Console or a trusted Admin SDK script to set `users/{uid}.role` to the exact string `Admin`. Do not assign roles through the browser or Android app.
+7. Deploy the reviewed `database.rules.json` to the intended Firebase project, then redeploy the website after setting environment variables. After signing in, open **Communities** and click **Repair community access** once for existing communities. New and edited community access settings sync automatically.
 
-Every protected API request verifies the Firebase ID token and checks the Firestore role. The Firebase Admin private key and ImgBB API key remain on the server. Article images accept JPEG, PNG, WebP, or GIF files up to 4 MB.
+Every protected API request verifies the signed-in account and administrator access. The service-account private key and image-upload key remain on the server. Article images accept JPEG, PNG, WebP, or GIF files up to 4 MB.
+
+## Community access synchronization
+
+Communities use a single main chat in the Android app. Admins manage whether each community is public or invitation-only and who may post. The website syncs those join and posting policies to Realtime Database on create/edit; **Repair community access** backfills policies for existing records. The chat rules enforce membership and posting access in Realtime Database. No live Firebase sync or access test is performed by the local editor.
 
 ## Local checks
 

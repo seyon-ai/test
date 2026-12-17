@@ -26,7 +26,6 @@ export default function AdminDashboard() {
   const router = useRouter();
   const [access, setAccess] = useState<AccessState>("checking");
   const [identity, setIdentity] = useState<User | null>(null);
-  const [uid, setUid] = useState("");
   const [accessMessage, setAccessMessage] = useState("");
   const [collection, setCollection] = useState<CollectionName>("articles");
   const [records, setRecords] = useState<AdminRecord[]>([]);
@@ -40,21 +39,21 @@ export default function AdminDashboard() {
 
   const verifyRole = useCallback(async (user: User) => {
     setIdentity(user);
-    setUid(user.uid);
     setAccess("checking");
     setAccessMessage("");
     try {
       const response = await adminRequest("/api/admin/access");
-      const data = await response.json().catch(() => ({})) as { error?: string; uid?: string };
+      const data = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) {
         setAccess("denied");
-        setAccessMessage(`${data.error ?? "Admin role is required."} Set users/${user.uid}.role to the exact string "Admin" in Firestore, then check again.`);
+        setAccessMessage(data.error ?? "This account isn’t approved to manage the site. Ask a site owner for access.");
         return;
       }
       setAccess("ready");
     } catch (error) {
+      console.error("Administrator access check failed", error);
       setAccess("denied");
-      setAccessMessage(error instanceof Error ? error.message : "Could not verify administrator access.");
+      setAccessMessage("Could not confirm administrator access. Please try again or contact the site owner.");
     }
   }, []);
 
@@ -71,8 +70,9 @@ export default function AdminDashboard() {
         void verifyRole(user);
       });
     } catch (error) {
+      console.error("Admin sign-in could not be initialized", error);
       setAccess("denied");
-      setAccessMessage(error instanceof Error ? error.message : "Firebase web configuration is missing.");
+      setAccessMessage("Could not confirm administrator access. Please contact the site owner.");
     }
     return () => { active = false; unsubscribe?.(); };
   }, [router, verifyRole]);
@@ -104,8 +104,9 @@ export default function AdminDashboard() {
       setNextCursor(data.nextCursor ?? null);
     } catch (error) {
       if (requestId !== listRequestSequence.current) return;
+      console.error("Admin content list could not be loaded", error);
       if (firstPage) setRecords([]);
-      setNotice({ text: error instanceof Error ? error.message : "Could not load records.", type: "error" });
+      setNotice({ text: error instanceof Error ? error.message : "Could not load content. Please try again.", type: "error" });
     } finally {
       if (requestId === listRequestSequence.current) {
         if (firstPage) setLoading(false);
@@ -125,6 +126,7 @@ export default function AdminDashboard() {
 
   const selectedLabel = collections.find((item) => item.id === collection)?.label ?? collection;
   const singular = collections.find((item) => item.id === collection)?.singular ?? "record";
+  const createActionLabel = collection === "notices" ? "Post a notice" : `New ${singular}`;
 
   function startCreate() {
     setNotice(null);
@@ -145,11 +147,12 @@ export default function AdminDashboard() {
       if (!response.ok) throw new Error(result.error ?? "Could not sync community join policies.");
       const skipped = result.skipped ?? 0;
       setNotice({
-        text: `Realtime Database policies synced for ${result.synced ?? 0} communities${skipped ? `; ${skipped} invalid record(s) were skipped` : ""}. New and edited communities sync automatically.`,
+        text: `Access settings refreshed for ${result.synced ?? 0} communities${skipped ? `; ${skipped} community record(s) need review` : ""}. New and edited communities update automatically.`,
         type: "success",
       });
     } catch (error) {
-      setNotice({ text: error instanceof Error ? error.message : "Could not sync community join policies.", type: "error" });
+      console.error("Community access refresh failed", error);
+      setNotice({ text: error instanceof Error ? error.message : "Could not refresh community access settings.", type: "error" });
     } finally {
       setSyncingPolicies(false);
     }
@@ -174,9 +177,9 @@ export default function AdminDashboard() {
     router.replace("/login");
   }
 
-  if (access === "checking") return <main className="login-panel"><div className="login-card"><div className="eyebrow">Sarenga admin</div><h1>Checking access</h1><div className="skeleton" /><p className="auth-note">Verifying your Firebase account and Firestore role.</p></div></main>;
+  if (access === "checking") return <main className="login-panel"><div className="login-card"><div className="eyebrow">Sarenga admin</div><h1>Checking access</h1><div className="skeleton" /><p className="auth-note">Confirming administrator access.</p></div></main>;
 
-  if (access === "denied") return <main className="login-panel" style={{ minHeight: "100vh" }}><div className="login-card"><div className="eyebrow">Administrator access</div><h1>Access not granted</h1><div className="notice error">{accessMessage}<div className="small-label" style={{ marginTop: 10 }}>UID: <code>{uid || "not available"}</code></div></div><p className="auth-note">Role changes must be made by a trusted project owner in Firebase Console or with the Firebase Admin SDK. This panel cannot grant its own role.</p><div style={{ display: "flex", gap: 9 }}><button className="button button-primary" onClick={() => identity && void verifyRole(identity)}>Check again</button><button className="button button-secondary" onClick={() => void logout()}>Sign out</button></div></div></main>;
+  if (access === "denied") return <main className="login-panel" style={{ minHeight: "100vh" }}><div className="login-card"><div className="eyebrow">Administrator access</div><h1>Access not granted</h1><div className="notice error">{accessMessage}</div><p className="auth-note">Only approved administrators can manage this site. Ask a site owner if you need access.</p><div style={{ display: "flex", gap: 9 }}><button className="button button-primary" onClick={() => identity && void verifyRole(identity)}>Check again</button><button className="button button-secondary" onClick={() => void logout()}>Sign out</button></div></div></main>;
 
   return <div className="shell">
     <aside className="sidebar">
@@ -186,33 +189,33 @@ export default function AdminDashboard() {
         {collections.map((item) => <button key={item.id} className={`nav-item${collection === item.id ? " active" : ""}`} onClick={() => { setCollection(item.id); setSearch(""); setNotice(null); router.replace(`/admin?collection=${item.id}`, { scroll: false }); }}><span>{navGlyph[item.id]}</span><span>{item.label}</span><span className="nav-count">›</span></button>)}
       </nav>
       <div className="sidebar-bottom">
-        <div className="admin-user"><div className="avatar">{(identity?.displayName ?? identity?.email ?? "A").slice(0, 1).toUpperCase()}</div><div><strong>{identity?.displayName || "Administrator"}</strong><br /><span style={{ color: "#b9c9bf" }}>{identity?.email ?? "Firebase account"}</span></div></div>
+        <div className="admin-user"><div className="avatar">{(identity?.displayName ?? identity?.email ?? "A").slice(0, 1).toUpperCase()}</div><div><strong>{identity?.displayName || "Administrator"}</strong><br /><span style={{ color: "#b9c9bf" }}>{identity?.email ?? "Administrator account"}</span></div></div>
         <button className="button signout" onClick={() => void logout()}>↗ &nbsp; Sign out</button>
-        <div style={{ marginTop: 13 }}>Admin role verified from<br /><code>users/{uid}.role</code></div>
+        <div style={{ marginTop: 13 }}>Administrator access confirmed.</div>
       </div>
     </aside>
     <main className="main">
       <header className="topbar"><div className="crumb">Sarenga <span style={{ padding: "0 7px", color: "#b8c1ba" }}>/</span><strong>{selectedLabel}</strong></div><div className="top-actions"><span className="online"><i className="online-dot" /> Admin verified</span><button className="button button-quiet" onClick={() => void loadRecords()} disabled={loading || loadingMore} aria-label="Refresh list">↻</button></div></header>
       <div className="content">
-        <div className="page-heading"><div><div className="eyebrow">District directory</div><h1 className="page-title">{selectedLabel}</h1><p className="page-subtitle">Create, review, and publish {singular} records to the Sarenga app.</p></div><div className="page-actions">{collection === "communities" && <button className="button button-secondary" onClick={() => void syncCommunityPolicies()} disabled={syncingPolicies}>{syncingPolicies ? <><span className="spinner" /> Syncing…</> : "↻  Sync join policies"}</button>}<button className="button button-primary" onClick={startCreate}>＋ &nbsp; New {singular}</button></div></div>
+        <div className="page-heading"><div><div className="eyebrow">District directory</div><h1 className="page-title">{selectedLabel}</h1><p className="page-subtitle">{collection === "communities" ? "Create and update communities. If people cannot join an older public community, use Repair community access." : collection === "notices" ? "Post an announcement, government notice, or community update and link it to existing app content." : `Create, review, and publish ${singular} records to the Sarenga app.`}</p></div><div className="page-actions">{collection === "communities" && <button className="button button-secondary" onClick={() => void syncCommunityPolicies()} disabled={syncingPolicies}>{syncingPolicies ? <><span className="spinner" /> Updating…</> : "↻  Repair community access"}</button>}<button className="button button-primary" onClick={startCreate}>＋ &nbsp; {createActionLabel}</button></div></div>
         {notice && <div className={`notice ${notice.type}`} role="status">{notice.text}</div>}
         <div className="stats">
           <div className="stat-card"><div className="stat-icon">▤</div><div><div className="stat-value">{loading ? "—" : records.length}</div><div className="stat-label">Loaded records</div></div></div>
           <div className="stat-card"><div className="stat-icon">◷</div><div><div className="stat-value">{filteredRecords.length}</div><div className="stat-label">Search matches</div></div></div>
-          <div className="stat-card"><div className="stat-icon">◎</div><div><div className="stat-value">Live</div><div className="stat-label">Firestore connection</div></div></div>
+          <div className="stat-card"><div className="stat-icon">◎</div><div><div className="stat-value">Ready</div><div className="stat-label">Content library</div></div></div>
           <div className="stat-card"><div className="stat-icon">✓</div><div><div className="stat-value">Admin</div><div className="stat-label">Verified role</div></div></div>
         </div>
         <section className="table-card">
           <div className="toolbar"><label className="search"><span className="search-icon">⌕</span><input type="search" placeholder={`Search ${selectedLabel.toLowerCase()}…`} value={search} onChange={(e) => setSearch(e.target.value)} /></label><span className="record-count">{loading ? "Loading…" : `${filteredRecords.length} shown · ${records.length} loaded${nextCursor ? " · more available" : ""}`}</span></div>
           {loading ? <div style={{ padding: 24, display: "grid", gap: 12 }}><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /></div>
-            : filteredRecords.length === 0 ? <div className="empty"><div className="empty-mark">{navGlyph[collection]}</div><strong>{search ? "No records match your search" : `No ${selectedLabel.toLowerCase()} yet`}</strong><p>Use “New {singular}” to publish the first record.</p></div>
+            : filteredRecords.length === 0 ? <div className="empty"><div className="empty-mark">{navGlyph[collection]}</div><strong>{search ? "No records match your search" : `No ${selectedLabel.toLowerCase()} yet`}</strong><p>Use “{createActionLabel}” to publish the first record.</p></div>
               : <div className="table-wrap"><table className="records"><thead><tr><th>Content</th><th>Category</th><th>Published</th><th style={{ textAlign: "right" }}>Actions</th></tr></thead><tbody>{filteredRecords.map((record) => {
                 const secondary = collection === "articles" || collection === "notices" ? localizedValue(record.summary ?? record.body) : localizedValue(record.description ?? record.summary);
-                return <tr key={record.id}><td><div className="title-cell">{recordTitle(collection, record)}</div><div className="sub-cell">{secondary || "No summary"}</div><div className="small-label" style={{ marginTop: 5, fontFamily: "monospace", userSelect: "all" }}>ID: {record.id}</div></td><td><span className="badge">{String(record.topic ?? record.type ?? "directory")}</span></td><td>{typeof record.publishedAt === "string" ? record.publishedAt : <span className="small-label">—</span>}</td><td><div className="row-actions"><button className="icon-button" onClick={() => startEdit(record)}>Edit</button><button className="icon-button" onClick={() => void deleteRecord(record)} aria-label={`Delete ${recordTitle(collection, record)}`}>Delete</button></div></td></tr>;
+                return <tr key={record.id}><td><div className="title-cell">{recordTitle(collection, record)}</div><div className="sub-cell">{secondary || "No summary"}</div></td><td><span className="badge">{String(record.topic ?? record.type ?? "directory")}</span></td><td>{typeof record.publishedAt === "string" ? record.publishedAt : <span className="small-label">—</span>}</td><td><div className="row-actions"><button className="icon-button" onClick={() => startEdit(record)}>Edit</button><button className="icon-button" onClick={() => void deleteRecord(record)} aria-label={`Delete ${recordTitle(collection, record)}`}>Delete</button></div></td></tr>;
               })}</tbody></table></div>}
           {!loading && nextCursor && <div style={{ display: "flex", justifyContent: "center", padding: 14, borderTop: "1px solid var(--line)" }}><button className="button button-secondary" onClick={() => void loadRecords(nextCursor)} disabled={loadingMore}>{loadingMore ? <><span className="spinner" /> Loading…</> : "Load more records"}</button></div>}
         </section>
-        <p className="small-label" style={{ margin: "14px 2px 0" }}>Catalog writes use the server-side Firebase Admin SDK and are authorized only after the Firestore <code>users/{uid}.role</code> check. Community visibility/posting policies sync to RTDB; member management and chat moderation remain outside this panel.</p>
+        <p className="small-label" style={{ margin: "14px 2px 0" }}>Saved changes are published to the Sarenga app. Community visibility and posting access are managed from the community editor.</p>
       </div>
     </main>
   </div>;

@@ -21,7 +21,7 @@ export async function GET(request: Request, context: Context) {
     const snapshot = await query.limit(101).get();
     const hasMore = snapshot.docs.length > 100;
     const page = hasMore ? snapshot.docs.slice(0, 100) : snapshot.docs;
-    const items = page.map((doc) => serializeRecord(doc.id, doc.data() as Record<string, unknown>));
+    const items = page.map((doc) => serializeRecord(doc.id, doc.data() as Record<string, unknown>, collection));
     const nextCursor = hasMore ? page.at(-1)?.id ?? null : null;
     return NextResponse.json({ items, nextCursor });
   } catch (error) {
@@ -38,9 +38,9 @@ export async function POST(request: Request, context: Context) {
     let body: unknown;
     try { body = await request.json(); } catch { return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 }); }
     const data = validateAndConvert(collection, body);
-    await validateReferences(collection, data);
     if (collection === "communities") {
       const reference = adminDb().collection(collection).doc();
+      await validateReferences(collection, data);
       await syncCommunityPolicy(reference.id, data);
       try {
         await reference.set(data);
@@ -52,6 +52,7 @@ export async function POST(request: Request, context: Context) {
       }
       return NextResponse.json({ id: reference.id }, { status: 201 });
     }
+    await validateReferences(collection, data);
     const reference = await adminDb().collection(collection).add(data);
     return NextResponse.json({ id: reference.id }, { status: 201 });
   } catch (error) {

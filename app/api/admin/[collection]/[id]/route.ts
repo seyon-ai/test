@@ -16,7 +16,8 @@ export async function GET(request: Request, context: Context) {
     if (!collection) return NextResponse.json({ error: "Unknown content collection." }, { status: 404 });
     const snapshot = await adminDb().collection(collection).doc(id).get();
     if (!snapshot.exists) return NextResponse.json({ error: "Record not found." }, { status: 404 });
-    return NextResponse.json({ item: serializeRecord(snapshot.id, snapshot.data() as Record<string, unknown>) });
+    const stored = snapshot.data() as Record<string, unknown>;
+    return NextResponse.json({ item: serializeRecord(snapshot.id, stored, collection) });
   } catch (error) {
     return apiErrorResponse(error);
   }
@@ -36,16 +37,16 @@ export async function PATCH(request: Request, context: Context) {
     const data = validateAndConvert(collection, body);
     await validateReferences(collection, data);
     if (collection === "communities") {
+      const previousData = existing.data() as Record<string, unknown>;
       await syncCommunityPolicy(id, data);
       try {
         await reference.set(data);
       } catch (error) {
-        const oldData = existing.data() as Record<string, unknown>;
         try {
-          await syncCommunityPolicy(id, oldData);
+          await syncCommunityPolicy(id, previousData);
         } catch (rollbackError) {
           await removeCommunityPolicy(id).catch(() => undefined);
-          console.error("Could not restore the previous community policy after Firestore update failed", rollbackError);
+          console.error("Could not restore the previous community access settings after save failed", rollbackError);
         }
         throw error;
       }
@@ -69,13 +70,13 @@ export async function DELETE(request: Request, context: Context) {
     const existing = await reference.get();
     if (!existing.exists) return NextResponse.json({ error: "Record not found." }, { status: 404 });
     if (collection === "communities") {
+      const previousData = existing.data() as Record<string, unknown>;
       await removeCommunityPolicy(id);
       try {
         await reference.delete();
       } catch (error) {
-        const oldData = existing.data() as Record<string, unknown>;
-        await syncCommunityPolicy(id, oldData).catch((rollbackError) => {
-          console.error("Could not restore a community policy after Firestore delete failed", rollbackError);
+        await syncCommunityPolicy(id, previousData).catch((rollbackError) => {
+          console.error("Could not restore community access settings after delete failed", rollbackError);
         });
         throw error;
       }

@@ -135,10 +135,18 @@ export async function requireAdmin(request: Request): Promise<{ uid: string; ema
 
 export function apiErrorResponse(error: unknown) {
   if (error instanceof AdminApiError) {
-    return NextResponse.json({ error: error.message, uid: error.uid }, { status: error.status });
+    console.error("Admin API request could not be completed", { status: error.status, detail: error.message, uid: error.uid });
+    const message = error.status === 401
+      ? "Please sign in again."
+      : error.status === 403
+        ? "This account isn’t approved to manage the site. Ask a site owner for access."
+        : error.status >= 500
+          ? "A service is temporarily unavailable. Please try again or contact the site owner."
+          : error.message;
+    return NextResponse.json({ error: message }, { status: error.status });
   }
   console.error("Admin API request failed", error);
-  return NextResponse.json({ error: "The request could not be completed." }, { status: 500 });
+  return NextResponse.json({ error: "The request could not be completed. Please try again." }, { status: 500 });
 }
 
 export function serializeFirestore(value: unknown): unknown {

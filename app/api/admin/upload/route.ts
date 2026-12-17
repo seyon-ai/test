@@ -10,7 +10,10 @@ export async function POST(request: Request) {
   try {
     await requireAdmin(request);
     const apiKey = process.env.IMGBB_API_KEY;
-    if (!apiKey) return NextResponse.json({ error: "IMGBB_API_KEY is not configured on the server." }, { status: 503 });
+    if (!apiKey) {
+      console.error("Image upload is unavailable because the server key is not configured");
+      return NextResponse.json({ error: "Image uploads aren’t available right now. Please try again later." }, { status: 503 });
+    }
 
     const form = await request.formData();
     const file = form.get("file");
@@ -29,7 +32,7 @@ export async function POST(request: Request) {
     const imageUrl = result?.data?.display_url ?? result?.data?.url;
     if (!response.ok || result?.success !== true || !imageUrl) {
       console.error("ImgBB upload failed", { status: response.status, message: result?.error?.message });
-      return NextResponse.json({ error: "ImgBB could not store this image. Check the API key and try again." }, { status: 502 });
+      return NextResponse.json({ error: "Couldn’t upload this image. Please try again later." }, { status: 502 });
     }
     return NextResponse.json({ url: imageUrl });
   } catch (error) {

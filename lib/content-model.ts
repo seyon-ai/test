@@ -73,7 +73,7 @@ export const fieldSpecs: Record<CollectionName, FieldSpec[]> = {
     { path: "destination.type", label: "Destination type", control: "select", options: [
       { value: "story", label: "Article" }, { value: "scheme", label: "Scheme" }, { value: "community", label: "Community" },
     ] },
-    { path: "destination.id", label: "Destination document ID", hint: "Use an existing article, scheme, or community ID shown in the collection list." },
+    { path: "destination.id", label: "Link to content", control: "select", hint: "Choose the item this notice should open." },
     ...localized("title", "Title"),
     ...localized("body", "Body", "textarea"),
   ],

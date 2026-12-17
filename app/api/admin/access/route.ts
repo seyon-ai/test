@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     const admin = await requireAdmin(request);
-    return NextResponse.json({ ...admin, role: "Admin" });
+    return NextResponse.json({ email: admin.email, role: "Admin" });
   } catch (error) {
     return apiErrorResponse(error);
   }
