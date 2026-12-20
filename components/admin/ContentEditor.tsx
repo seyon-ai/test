@@ -2,11 +2,13 @@
 
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { adminRequest } from "@/lib/admin-request";
+import SchemeMapPicker from "@/components/admin/SchemeMapPicker";
 import {
   collections,
   emptyDraft,
   fieldSpecs,
   getPath,
+  gramPanchayats,
   setPath,
   type CollectionName,
   type Draft,
@@ -36,6 +38,10 @@ export default function ContentEditor({ collection, initial, editing, saving, st
   const label = collectionInfo?.label ?? collection;
   const singular = collectionInfo?.singular ?? "record";
   const destinationType = collection === "notices" ? String(getPath(draft, "destination.type") ?? "") : "";
+  const showSchemeMap = collection === "schemes" && getPath(draft, "schemeLocation.showMap") === true;
+  const selectedPanchayats = Array.isArray(draft.gramPanchayats)
+    ? draft.gramPanchayats.filter((value): value is string => typeof value === "string")
+    : [];
 
   useEffect(() => {
     setDraft({ ...emptyDraft(collection), ...initial });
@@ -69,9 +75,24 @@ export default function ContentEditor({ collection, initial, editing, saving, st
 
   function update(path: string, value: unknown) {
     setDraft((current) => {
-      const next = setPath(current, path, value);
-      return path === "destination.type" ? setPath(next, "destination.id", "") : next;
+      let next = setPath(current, path, value);
+      if (path === "destination.type") next = setPath(next, "destination.id", "");
+      if (path === "schemeLocation.showMap" && value === false) {
+        next = setPath(next, "schemeLocation.latitude", null);
+        next = setPath(next, "schemeLocation.longitude", null);
+      }
+      return next;
     });
+  }
+
+  function choosePanchayat(value: string, checked: boolean) {
+    if (value === "all") {
+      update("gramPanchayats", checked ? ["all"] : []);
+      return;
+    }
+    const selected = selectedPanchayats.filter((item) => item !== "all" && item !== value);
+    if (checked) selected.push(value);
+    update("gramPanchayats", selected);
   }
 
   async function uploadImage(event: ChangeEvent<HTMLInputElement>) {
@@ -127,7 +148,23 @@ export default function ContentEditor({ collection, initial, editing, saving, st
         {uploadMessage && <div className="notice success">{uploadMessage}</div>}
         <form className="editor-form" onSubmit={submit}>
           <div className="form-grid">
+            {collection === "schemes" && <fieldset className="field wide gp-fieldset">
+              <legend>Applicable Gram Panchayats</legend>
+              <span className="field-hint">Choose one or more areas, or select All six for a block-wide scheme.</span>
+              <label className="gp-check-option">
+                <input type="checkbox" checked={selectedPanchayats.includes("all")} onChange={(event) => choosePanchayat("all", event.target.checked)} />
+                <span>All six Gram Panchayats</span>
+              </label>
+              <div className="gp-check-grid">
+                {gramPanchayats.map((panchayat) => <label className="gp-check-option" key={panchayat.value}>
+                  <input type="checkbox" checked={selectedPanchayats.includes(panchayat.value)} onChange={(event) => choosePanchayat(panchayat.value, event.target.checked)} />
+                  <span>{panchayat.label}</span>
+                </label>)}
+              </div>
+            </fieldset>}
+
             {fields.map((field) => {
+              if (collection === "schemes" && (field.path === "schemeLocation.latitude" || field.path === "schemeLocation.longitude") && !showSchemeMap) return null;
               const raw = getPath(draft, field.path);
               const value = raw === undefined || raw === null ? "" : String(raw);
               if (field.path === "destination.id") {
@@ -149,16 +186,48 @@ export default function ContentEditor({ collection, initial, editing, saving, st
                   {destinationLoadState === "failed" && <span className="field-hint">Couldn’t load choices. Change the destination type or try again later.</span>}
                 </div>;
               }
+              const isLatitude = field.path === "schemeLocation.latitude";
+              const isLongitude = field.path === "schemeLocation.longitude";
+              const isOptionalLocalizedText = field.path.endsWith(".en") || field.path.endsWith(".bn") || field.path === "imageUrl" || field.readOnly;
               return <div className={`field${field.wide ? " wide" : ""}`} key={field.path}>
-                <label htmlFor={`field-${field.path}`}>{field.label}</label>
+                {field.control === "checkbox" ? <label className="editor-checkbox" htmlFor={`field-${field.path}`}>
+                  <input id={`field-${field.path}`} type="checkbox" checked={raw === true} onChange={(event) => update(field.path, event.target.checked)} />
+                  <span>{field.label}</span>
+                </label> : <label htmlFor={`field-${field.path}`}>{field.label}</label>}
                 {field.control === "textarea" ? <textarea id={`field-${field.path}`} value={value} onChange={(event) => update(field.path, event.target.value)} rows={4} />
                   : field.control === "select" ? <select id={`field-${field.path}`} value={value} onChange={(event) => update(field.path, event.target.value)} required>
                     {(field.options ?? []).map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}
                   </select>
-                    : <input id={`field-${field.path}`} type={field.control ?? "text"} value={value} onChange={(event) => update(field.path, field.control === "number" ? Number(event.target.value) : event.target.value)} min={field.control === "number" ? 0 : undefined} required={field.path !== "imageUrl" && field.path !== "imageDescription.en" && field.path !== "imageDescription.bn" && !field.path.endsWith(".en") && !field.path.endsWith(".bn")} />}
+                    : field.control === "checkbox" ? null : <input
+                      id={`field-${field.path}`}
+                      type={field.control ?? "text"}
+                      value={value}
+                      readOnly={field.readOnly}
+                      aria-readonly={field.readOnly || undefined}
+                      step={isLatitude || isLongitude ? "any" : undefined}
+                      min={isLatitude ? -90 : isLongitude ? -180 : field.control === "number" ? 0 : undefined}
+                      max={isLatitude ? 90 : isLongitude ? 180 : undefined}
+                      onChange={(event) => {
+                        if (!field.readOnly) update(field.path, field.control === "number" ? (event.target.value === "" ? null : Number(event.target.value)) : event.target.value);
+                      }}
+                      required={!isOptionalLocalizedText}
+                    />}
                 {field.hint && <span className="field-hint">{field.hint}</span>}
               </div>;
             })}
+
+            {showSchemeMap && <div className="field wide">
+              <label>Choose the exact map pin</label>
+              <SchemeMapPicker
+                latitude={typeof getPath(draft, "schemeLocation.latitude") === "number" ? getPath(draft, "schemeLocation.latitude") as number : null}
+                longitude={typeof getPath(draft, "schemeLocation.longitude") === "number" ? getPath(draft, "schemeLocation.longitude") as number : null}
+                onChange={(latitude, longitude) => {
+                  update("schemeLocation.latitude", latitude);
+                  update("schemeLocation.longitude", longitude);
+                }}
+              />
+              <span className="field-hint">Click or tap the map to place the pin. You can fine-tune the latitude and longitude fields above.</span>
+            </div>}
 
             {collection === "articles" && <div className="field wide">
               <label htmlFor="imgbb-file">Article image</label>

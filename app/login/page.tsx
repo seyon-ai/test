@@ -144,7 +144,7 @@ export default function LoginPage() {
         <div>
           <div className="eyebrow" style={{ color: "#cfdda8" }}>Private workspace</div>
           <div className="login-art">Local stories.<br /><em>Thoughtfully</em><br />published.</div>
-          <p className="login-note">A focused administration space for the Sarenga district app. Sign in with an approved account to manage the public directory.</p>
+          <p className="login-note">Welcome to the Sarenga App. Sign in with an approved administrator account to manage its public directory.</p>
         </div>
         <div className="login-footer">SAR­ENGA · BANKURA, WEST BENGAL</div>
       </section>

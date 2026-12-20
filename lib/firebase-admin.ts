@@ -50,6 +50,10 @@ export function adminDb() {
   return getFirestore(getAdminApp());
 }
 
+export function adminAuth() {
+  return getAuth(getAdminApp());
+}
+
 /** Admin-only RTDB access used to keep each Firestore community's join/post policy in sync. */
 export function adminRtdb() {
   const projectId = process.env.FIREBASE_PROJECT_ID?.trim() || process.env.FIREBASE_ADMIN_PROJECT_ID?.trim();
@@ -74,6 +78,27 @@ export function adminRtdb() {
       503,
     );
   }
+}
+
+export async function requireSignedInUser(request: Request): Promise<{ uid: string; email: string | null }> {
+  const header = request.headers.get("authorization") ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!token) throw new AdminApiError("Sign in is required.", 401);
+  let auth;
+  try {
+    auth = adminAuth();
+  } catch (error) {
+    console.error("Firebase Admin could not initialize for user-token verification", error);
+    throw new AdminApiError("Firebase sign-in verification is temporarily unavailable.", 503);
+  }
+  let decoded;
+  try {
+    decoded = await auth.verifyIdToken(token, true);
+  } catch (error) {
+    console.error("Firebase user ID-token verification failed", error);
+    throw new AdminApiError("Please sign in again to continue.", 401);
+  }
+  return { uid: decoded.uid, email: decoded.email ?? null };
 }
 
 export async function requireAdmin(request: Request): Promise<{ uid: string; email: string | null }> {

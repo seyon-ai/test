@@ -31,16 +31,42 @@ export async function POST(request: Request) {
       }
     }
 
+    const realtime = adminRtdb();
     if (synced) {
       try {
-        await adminRtdb().ref().update(updates);
+        await realtime.ref().update(updates);
       } catch (error) {
         if (error instanceof AdminApiError) throw error;
         console.error("Bulk community access sync failed", error);
         throw new AdminApiError("Could not refresh community access settings. Please try again or ask the site owner for help.", 503);
       }
     }
-    return NextResponse.json({ synced, skipped });
+
+    let countsUpdated = 0;
+    try {
+      for (let start = 0; start < communities.docs.length; start += 20) {
+        const page = communities.docs.slice(start, start + 20);
+        const counts = await Promise.all(page.map(async (document) => {
+          const members = await realtime.ref(`communities/${document.id}/members`).get();
+          return { document, count: members.numChildren() };
+        }));
+        const batch = adminDb().batch();
+        let batchHasWrites = false;
+        for (const { document, count } of counts) {
+          if (document.get("memberCount") !== count) {
+            batch.update(document.ref, { memberCount: count });
+            countsUpdated += 1;
+            batchHasWrites = true;
+          }
+        }
+        if (batchHasWrites) await batch.commit();
+      }
+    } catch (error) {
+      if (error instanceof AdminApiError) throw error;
+      console.error("Community member-count backfill failed", error);
+      throw new AdminApiError("Access settings refreshed, but member counts could not be updated. Please retry the repair.", 503);
+    }
+    return NextResponse.json({ synced, skipped, countsUpdated });
   } catch (error) {
     return apiErrorResponse(error);
   }

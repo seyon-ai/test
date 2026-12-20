@@ -1,4 +1,4 @@
-import type { CollectionName, Draft } from "./content-model";
+import { gramPanchayats, type CollectionName, type Draft } from "./content-model";
 
 export class ContentValidationError extends Error {}
 
@@ -26,14 +26,35 @@ export function validateContent(collection: CollectionName, input: unknown): Dra
   } else if (collection === "schemes") {
     if (!topics.has(String(data.topic))) errors.push("Choose a valid scheme topic.");
     if (!validDate(data.publishedAt)) errors.push("Enter a valid publish date.");
-    for (const key of ["name", "summary", "eligibility", "benefits", "documents", "instructions"]) localizedRequired(key);
+    for (const key of ["name", "summary", "description", "budget", "eligibility", "benefits", "documents", "instructions"]) localizedRequired(key);
     if (!isRecord(data.office) || !validLocalized(data.office.name) || !validLocalized(data.office.location)) errors.push("Office name and location are required in at least one language.");
+
+    const selectedPanchayats = data.gramPanchayats;
+    const validPanchayatIds = new Set<string>(gramPanchayats.map((item) => item.value));
+    if (!Array.isArray(selectedPanchayats) || selectedPanchayats.length === 0 ||
+        selectedPanchayats.some((item) => typeof item !== "string" || (item !== "all" && !validPanchayatIds.has(item))) ||
+        (selectedPanchayats.includes("all") && selectedPanchayats.length !== 1)) {
+      errors.push("Choose one or more valid Gram Panchayats, or choose All six.");
+    }
+
+    if (!isRecord(data.schemeLocation) || !validLocalized(data.schemeLocation.address)) {
+      errors.push("Enter the scheme location in English or Bengali.");
+    } else if (typeof data.schemeLocation.showMap !== "boolean") {
+      errors.push("Choose whether this scheme should include a map.");
+    } else if (data.schemeLocation.showMap) {
+      const latitude = data.schemeLocation.latitude;
+      const longitude = data.schemeLocation.longitude;
+      if (typeof latitude !== "number" || !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+          typeof longitude !== "number" || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+        errors.push("Set a valid pin on the map before saving.");
+      }
+    }
   } else if (collection === "communities") {
     if (!topics.has(String(data.topic))) errors.push("Choose a valid community topic.");
     localizedRequired("name"); localizedRequired("description");
     if (!["public", "invitationOnly"].includes(String(data.visibility))) errors.push("Choose a valid visibility.");
     if (!["adminOnly", "selectedMembers", "everyone"].includes(String(data.postingRule))) errors.push("Choose a valid posting rule.");
-    if (!Number.isInteger(Number(data.memberCount)) || Number(data.memberCount) < 0) errors.push("Member count must be a non-negative whole number.");
+    delete data.memberCount;
     delete data.channels;
   } else if (collection === "notices") {
     if (!["announcement", "government", "community"].includes(String(data.type))) errors.push("Choose a valid notice type.");

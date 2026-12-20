@@ -38,6 +38,8 @@ export async function PATCH(request: Request, context: Context) {
     await validateReferences(collection, data);
     if (collection === "communities") {
       const previousData = existing.data() as Record<string, unknown>;
+      const currentCount = previousData.memberCount;
+      data.memberCount = typeof currentCount === "number" && Number.isInteger(currentCount) && currentCount >= 0 ? currentCount : 0;
       await syncCommunityPolicy(id, data);
       try {
         await reference.set(data);

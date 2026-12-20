@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
+import "maplibre-gl/dist/maplibre-gl.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Sarenga · Admin",
-  description: "Private content administration for the Sarenga district app.",
+  description: "Administrator access for the Sarenga App.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

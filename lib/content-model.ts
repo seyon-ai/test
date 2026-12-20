@@ -4,10 +4,11 @@ export type Draft = Record<string, unknown>;
 export type FieldSpec = {
   path: string;
   label: string;
-  control?: "text" | "textarea" | "date" | "number" | "select";
+  control?: "text" | "textarea" | "date" | "number" | "select" | "checkbox";
   options?: Array<{ value: string; label: string }>;
   wide?: boolean;
   hint?: string;
+  readOnly?: boolean;
 };
 
 export const collections: Array<{ id: CollectionName; label: string; singular: string }> = [
@@ -16,6 +17,15 @@ export const collections: Array<{ id: CollectionName; label: string; singular: s
   { id: "communities", label: "Communities", singular: "community" },
   { id: "notices", label: "Notices", singular: "notice" },
 ];
+
+export const gramPanchayats = [
+  { value: "neturpur", label: "Neturpur" },
+  { value: "chiltore", label: "Chiltore" },
+  { value: "goalbari", label: "Goalbari" },
+  { value: "sarenga", label: "Sarenga" },
+  { value: "bikrampur", label: "Bikrampur" },
+  { value: "gargaria", label: "Gargaria" },
+] as const;
 
 const topics = [
   { value: "farming", label: "Agriculture" },
@@ -46,12 +56,18 @@ export const fieldSpecs: Record<CollectionName, FieldSpec[]> = {
     { path: "publishedAt", label: "Publish date", control: "date" },
     ...localized("name", "Name"),
     ...localized("summary", "Summary", "textarea"),
+    ...localized("description", "Description", "textarea"),
+    ...localized("budget", "Budget"),
     ...localized("eligibility", "Eligibility", "textarea"),
     ...localized("benefits", "Benefits", "textarea"),
     ...localized("documents", "Documents", "textarea"),
     ...localized("instructions", "Instructions", "textarea"),
     ...localized("office.name", "Office name"),
     ...localized("office.location", "Office location"),
+    ...localized("schemeLocation.address", "Scheme location", "textarea"),
+    { path: "schemeLocation.showMap", label: "Show a map in the app", control: "checkbox", hint: "Optional. Turn on to add an exact pin on the OpenFreeMap picker below." },
+    { path: "schemeLocation.latitude", label: "Map latitude", control: "number" },
+    { path: "schemeLocation.longitude", label: "Map longitude", control: "number" },
   ],
   communities: [
     { path: "topic", label: "Topic", control: "select", options: topics },
@@ -61,7 +77,7 @@ export const fieldSpecs: Record<CollectionName, FieldSpec[]> = {
     { path: "postingRule", label: "Posting rule", control: "select", options: [
       { value: "adminOnly", label: "Admins only" }, { value: "selectedMembers", label: "Admins and selected members" }, { value: "everyone", label: "All members" },
     ] },
-    { path: "memberCount", label: "Displayed member count", control: "number", hint: "Informational only; the client does not change this count." },
+    { path: "memberCount", label: "Automatic member count", control: "number", readOnly: true, hint: "Synced automatically from live community memberships." },
     ...localized("name", "Name"),
     ...localized("description", "Description", "textarea"),
   ],
@@ -85,7 +101,7 @@ export function emptyDraft(collection: CollectionName): Draft {
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   switch (collection) {
     case "articles": return { topic: "farming", publishedAt: today, title: locale(), summary: locale(), body: locale(), imageDescription: locale(), imageUrl: "" };
-    case "schemes": return { topic: "welfare", publishedAt: today, name: locale(), summary: locale(), eligibility: locale(), benefits: locale(), documents: locale(), instructions: locale(), office: { name: locale(), location: locale() } };
+    case "schemes": return { topic: "welfare", publishedAt: today, name: locale(), summary: locale(), description: locale(), budget: locale(), eligibility: locale(), benefits: locale(), documents: locale(), instructions: locale(), gramPanchayats: ["all"], office: { name: locale(), location: locale() }, schemeLocation: { address: locale(), showMap: false, latitude: null, longitude: null } };
     case "communities": return { topic: "culture", visibility: "public", postingRule: "everyone", memberCount: 0, name: locale(), description: locale() };
     case "notices": return { type: "announcement", publishedAt: today, title: locale(), body: locale(), destination: { type: "story", id: "" } };
   }

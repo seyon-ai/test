@@ -1,57 +1,75 @@
-# Sarenga Admin Website
+# Sarenga admin website
 
-A private Next.js administration panel for the Sarenga Android app. It supports Google and email/password sign-in and manages articles, schemes, communities, and notices. The create/edit form opens on a dedicated, vertically scrollable page. Community editing keeps join and posting access settings in sync; if an existing public community still shows an access-settings message in the app, open **Communities** and choose **Repair community access** to backfill the RTDB policy. Deploy the reviewed `database.rules.json` to the same Firebase project as well. In **Notices**, use **Post a notice** to publish an announcement, government notice, or community update. Article-image uploads are handled securely by the server.
+A private Next.js administration site for the Sarenga Android app. It manages articles, schemes, communities, and notices, and includes the public invitation landing page at `/invite/{token}`. The admin workspace itself has no self-registration; every admin API call verifies Firebase Authentication and the matching Firestore `users/{uid}.role == "Admin"` record.
+
+## Scheme content and map locations
+
+The scheme editor requires a description and free-text budget, lets admins mark a scheme for one or more of the six Sarenga Block Gram Panchayats or all six, and collects a localized place address. The app's scheme directory shows a single-select GP filter below search; **All** is selected initially and shows the newest schemes first. Admins may turn on **Show a map in the app** and set an exact pin by clicking or dragging it on the OpenFreeMap picker. If the map toggle is off, the address still appears in the app, but no map is shown. No map API key is required.
+
+## Community access and membership
+
+- Create/edit community visibility and posting rules in the community editor. The server synchronizes these policies to Realtime Database.
+- For existing records, **Communities → Repair community access** refreshes policies and backfills Firestore member counts from current RTDB membership records.
+- Open **Members** on a community row to add an existing Firebase account by email (member or contributor), remove members, and inspect current members.
+- Invitation-only communities can have one reusable link. Creating a replacement invalidates the previous link; revoking it prevents further acceptance. Links are bearer credentials, so share them only with intended invitees.
+- Invitees can sign in with Google or Email/Password, or create an account from the invitation page, then explicitly accept the invite. Accepted membership is written by the authenticated server API. The same account can then find the community under Joined communities in Android.
+- Active invite tokens are random 256-bit values. Firestore stores a SHA-256 hash, not the URL token. The full URL is shown once when generated; if it is lost, create a replacement.
+- Community `memberCount` is read-only in the editor and maintained by the member-count Firebase Functions in the repository's `functions/` directory. Deploy the named non-upload triggers below before relying on automatic counts. The admin repair action also performs an initial count backfill.
 
 ## Deploy to Vercel
 
-Vercel deploys through a connected Git repository or the Vercel CLI. This archive contains only the website, so after extracting it:
+Vercel deploys through a connected Git repository or the Vercel CLI. If you use the full repository, set **Root Directory** to `web`. If you use the website-only archive, use its root directory (`.`). Framework: Next.js; install: `npm ci`; build: `npm run build`; Node.js: 20.9 or newer.
 
-- If you put these files in their own GitHub repository, Vercel's **Root Directory** is the repository root (`.`).
-- If you use the full Sarenga repository, set **Root Directory** to `web`.
-- Framework: Next.js. Install: `npm ci`. Build: `npm run build`. Node.js: 20.9 or newer.
+Before deployment:
 
-The included `vercel.json` pins the deployment framework to Next.js and intentionally does not set a static `outputDirectory`. This prevents treating the admin app and its API routes as a plain static `public` folder. Keep `package-lock.json` committed and use `npm ci`; it resolves Firebase Auth and Firebase App against one shared `@firebase/app` instance.
+1. Register a Firebase **Web app** for the same project and enable Google and Email/Password under **Authentication → Sign-in method**.
+2. Add the web app values using the exact names in `.env.example`: `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, and `NEXT_PUBLIC_FIREBASE_APP_ID`.
+3. Add server-only Firebase Admin variables. Use either `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` or the accepted `FIREBASE_ADMIN_*` aliases. They must come from one service account, and its project must match the public web project. Paste only the JSON `private_key` value, not the surrounding quotes. Set `FIREBASE_DATABASE_URL` to the matching RTDB URL when not using the supplied project. The service account needs Firestore, Auth, and RTDB access.
+4. Add `IMGBB_API_KEY` to Vercel for the website's **article-image upload** endpoint. It is server-only; never prefix it with `NEXT_PUBLIC_`. Android profile pictures come from Google sign-in and do not use ImgBB.
+5. Add the deployed Vercel/custom domain to Firebase Authentication **Authorized domains**.
+6. Provision the first admin through a trusted operator: set the matching `users/{uid}.role` field to the exact string `Admin`. Do not add a client-side role editor.
+7. Deploy the website and reviewed Firestore/RTDB rules. If automatic member counts/photo propagation are needed, deploy only the non-upload Firebase Functions listed below; do not deploy all Functions unless you intentionally configure the retained legacy profile-upload callable's secret. Then open **Communities → Repair community access** once to synchronize existing policies and backfill counts.
 
-Before the first deployment:
+## Firebase Functions
 
-1. In Firebase Console, register a **Web app** for the same Firebase project and enable **Authentication → Sign-in method → Google and Email/Password**.
-2. Add the web app's public configuration to Vercel. Use the exact variable names from `.env.example`: `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, and `NEXT_PUBLIC_FIREBASE_APP_ID`.
-3. Realtime Database URL is not a secret. The supplied project URL is in `.env.example` and is the code fallback for project `testpro-80599`. If you deploy against a different project/database instance, set `FIREBASE_DATABASE_URL` to its exact Firebase Console Realtime Database URL. The server service account must have Realtime Database access.
-4. Add the Firebase Admin service-account variables and `IMGBB_API_KEY` to Vercel. The app accepts either the canonical names `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, or the aliases `FIREBASE_ADMIN_PROJECT_ID`, `FIREBASE_ADMIN_CLIENT_EMAIL`, `FIREBASE_ADMIN_PRIVATE_KEY` (canonical values take precedence if both are set). These values must come from the same service account, and its project ID must equal `NEXT_PUBLIC_FIREBASE_PROJECT_ID`. For the private key, paste only the JSON `private_key` value (not the JSON quotes); literal `\\n` sequences and real line breaks are normalized. Enable variables for the environment you deploy (Production or Preview), then redeploy. Never prefix server secrets with `NEXT_PUBLIC_` or commit them.
-5. Add the deployed Vercel hostname (and any custom hostname) under Firebase Authentication **Authorized domains**.
-6. Provision the first administrator. Create/sign in the intended account, find its UID in the trusted account-management console, then use Firebase Console or a trusted Admin SDK script to set `users/{uid}.role` to the exact string `Admin`. Do not assign roles through the browser or Android app.
-7. Deploy the reviewed `database.rules.json` to the intended Firebase project, then redeploy the website after setting environment variables. After signing in, open **Communities** and click **Repair community access** once for existing communities. New and edited community access settings sync automatically.
+The Android app uses the Google/Firebase Auth profile photo and has no custom profile-photo upload control. ImgBB is not needed as a Firebase secret for Android profile pictures. Firebase Functions synchronize membership counts and copy a user's Google photo URL from Firestore to existing RTDB membership records.
 
-Every protected API request verifies the signed-in account and administrator access. The service-account private key and image-upload key remain on the server. Article images accept JPEG, PNG, WebP, or GIF files up to 4 MB.
+The legacy `uploadProfilePhoto` callable remains in the Functions source, but the Android app no longer calls it. It was not changed or deployed as part of removing the Android UI. No Firebase ImgBB secret is needed for Android profile pictures. If you need to deploy only the member-count and Google-photo propagation triggers, install the Functions dependencies and target those functions explicitly from the repository root:
 
-## Image uploads and community repair
+```sh
+cd functions
+npm ci
+cd ..
+firebase deploy --project testpro-80599 --only functions:syncCommunityMemberCount,functions:initializeCommunityMemberCount,functions:syncCommunityMemberProfile
+```
 
-- ImgBB uploads require the server-only `IMGBB_API_KEY` in the local server environment or Vercel. The Firebase web API key is not an ImgBB key. If the ImgBB variable is absent or rejected, the editor now shows an actionable message; do not add the ImgBB key to `NEXT_PUBLIC_*` variables or source control.
-- Community repair requires the Firebase Admin service-account variables and a `FIREBASE_DATABASE_URL` for the same Firebase project. The public Firebase web configuration is not an Admin SDK credential. After configuring the server variables and deploying, open **Communities → Repair community access**, then ensure `database.rules.json` is deployed to that project.
+Do not deploy all Functions unless intentionally enabling the retained callable, which requires `IMGBB_API_KEY`. The Cloud Functions use the `testpro-80599-default-rtdb` instance configured in `functions/index.js`; update the instance name and URL before deploying to another Firebase project. Functions deployment may require a Firebase billing-enabled plan. The website's article-image upload still uses a separate server-only `IMGBB_API_KEY` configured in Vercel.
 
-## Community access synchronization
-
-Communities use a single main chat in the Android app. Admins manage whether each community is public or invitation-only and who may post. The website syncs those join and posting policies to Realtime Database on create/edit; **Repair community access** backfills policies for existing records. The chat rules enforce membership and posting access in Realtime Database. The checked-in RTDB rules have an emulator regression test; this does not deploy rules or verify the live Firebase project.
+The RTDB membership trigger recalculates `communities/{id}.memberCount`; the Firestore community trigger initializes/backfills counts on document creation/content edits. The editor prevents manual count changes. The member-count handler ignores count-only writes to avoid a trigger loop.
 
 ## Local checks
 
 ```sh
 cp .env.example .env.local
-# Fill in Firebase web, Firebase Admin, and ImgBB values in .env.local.
+# Fill in the web and Firebase Admin values in this ignored file.
 npm ci
 npm run typecheck
 npm run build
 npm run dev
 ```
 
-To run the RTDB rules regression test from the repository root (Firebase CLI required):
+From the full repository root, run the Realtime Database security-rule regression suite with Firebase CLI:
 
 ```sh
 firebase emulators:exec --project demo-sarenga --only database --non-interactive "npm --prefix web run test:community-rules"
 ```
 
-`.env.local` is ignored by Git. Use real credentials only in your local ignored environment or in Vercel's environment-variable settings. No Firebase/ImgBB credentials are included in this archive.
+The test suite covers public joins, private-join denial, posting policies, profile-photo/message-photo fields, typing presence, and denied member/policy writes. Emulator tests do not deploy or verify the live rules. The route-level invitation and member-management flows still require a configured Firebase project to verify end-to-end.
 
-## Admin access model
+## Security notes
 
-The UI and server API are protected independently. Signing into Firebase is not sufficient: the Firebase Auth UID must have a Firestore document `users/{uid}` with `role` exactly `Admin`. Role assignment is intentionally not offered in this site. Admin SDK operations bypass Firestore rules, so keep the API's ID-token and Firestore-role checks enabled.
+- Firebase Web configuration is public client metadata; Firebase Admin service-account credentials and ImgBB keys are server-only.
+- Invitation links grant access to anyone who possesses them until revoked/replaced. Invite tokens are hashed in Firestore; never log or publicly post a full invitation URL.
+- Firestore rules default-deny invite metadata and private collections. Server APIs use the Admin SDK (which bypasses rules) and must keep their token and role checks enabled.
+- The retained legacy Firebase photo-upload callable needs a Firebase Functions Secret separate from Vercel, but Android does not call it. Do not configure or deploy that callable unless intentionally re-enabling custom photo uploads. The website's article uploader uses its own Vercel secret.
+- `.env.local` is ignored by Git. Do not commit real Firebase or ImgBB credentials. No live deployment or ImgBB upload has been performed from this workspace.

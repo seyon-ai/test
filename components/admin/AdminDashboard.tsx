@@ -6,6 +6,7 @@ import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import { adminRequest } from "@/lib/admin-request";
 import { getClientAuth } from "@/lib/firebase-client";
 import { collections, recordTitle, type CollectionName, type Draft } from "@/lib/content-model";
+import CommunityMembershipManager from "@/components/admin/CommunityMembershipManager";
 
 type AdminRecord = Draft & { id: string };
 type AccessState = "checking" | "denied" | "ready";
@@ -35,6 +36,7 @@ export default function AdminDashboard() {
   const [syncingPolicies, setSyncingPolicies] = useState(false);
   const [notice, setNotice] = useState<{ text: string; type: "error" | "success" } | null>(null);
   const [search, setSearch] = useState("");
+  const [managingCommunity, setManagingCommunity] = useState<AdminRecord | null>(null);
   const listRequestSequence = useRef(0);
 
   const verifyRole = useCallback(async (user: User) => {
@@ -143,11 +145,11 @@ export default function AdminDashboard() {
     setNotice(null);
     try {
       const response = await adminRequest("/api/admin/community-policies/sync", { method: "POST" });
-      const result = await response.json().catch(() => ({})) as { synced?: number; skipped?: number; error?: string };
+      const result = await response.json().catch(() => ({})) as { synced?: number; skipped?: number; countsUpdated?: number; error?: string };
       if (!response.ok) throw new Error(result.error ?? "Could not sync community join policies.");
       const skipped = result.skipped ?? 0;
       setNotice({
-        text: `Access settings refreshed for ${result.synced ?? 0} communities${skipped ? `; ${skipped} community record(s) need review` : ""}. New and edited communities update automatically.`,
+        text: `Access settings refreshed for ${result.synced ?? 0} communities; automatic member counts refreshed for ${result.countsUpdated ?? 0}${skipped ? `; ${skipped} community record(s) need review` : ""}. New and edited communities update automatically.`,
         type: "success",
       });
     } catch (error) {
@@ -197,7 +199,7 @@ export default function AdminDashboard() {
     <main className="main">
       <header className="topbar"><div className="crumb">Sarenga <span style={{ padding: "0 7px", color: "#b8c1ba" }}>/</span><strong>{selectedLabel}</strong></div><div className="top-actions"><span className="online"><i className="online-dot" /> Admin verified</span><button className="button button-quiet" onClick={() => void loadRecords()} disabled={loading || loadingMore} aria-label="Refresh list">↻</button></div></header>
       <div className="content">
-        <div className="page-heading"><div><div className="eyebrow">District directory</div><h1 className="page-title">{selectedLabel}</h1><p className="page-subtitle">{collection === "communities" ? "Create and update communities. If people cannot join an older public community, use Repair community access." : collection === "notices" ? "Post an announcement, government notice, or community update and link it to existing app content." : `Create, review, and publish ${singular} records to the Sarenga app.`}</p></div><div className="page-actions">{collection === "communities" && <button className="button button-secondary" onClick={() => void syncCommunityPolicies()} disabled={syncingPolicies}>{syncingPolicies ? <><span className="spinner" /> Updating…</> : "↻  Repair community access"}</button>}<button className="button button-primary" onClick={startCreate}>＋ &nbsp; {createActionLabel}</button></div></div>
+        <div className="page-heading"><div><div className="eyebrow">District directory</div><h1 className="page-title">{selectedLabel}</h1><p className="page-subtitle">{collection === "communities" ? "Create and update communities, manage members, and create or revoke private invite links. Use Repair community access for older records." : collection === "notices" ? "Post an announcement, government notice, or community update and link it to existing app content." : `Create, review, and publish ${singular} records to the Sarenga app.`}</p></div><div className="page-actions">{collection === "communities" && <button className="button button-secondary" onClick={() => void syncCommunityPolicies()} disabled={syncingPolicies}>{syncingPolicies ? <><span className="spinner" /> Updating…</> : "↻  Repair community access"}</button>}<button className="button button-primary" onClick={startCreate}>＋ &nbsp; {createActionLabel}</button></div></div>
         {notice && <div className={`notice ${notice.type}`} role="status">{notice.text}</div>}
         <div className="stats">
           <div className="stat-card"><div className="stat-icon">▤</div><div><div className="stat-value">{loading ? "—" : records.length}</div><div className="stat-label">Loaded records</div></div></div>
@@ -211,12 +213,13 @@ export default function AdminDashboard() {
             : filteredRecords.length === 0 ? <div className="empty"><div className="empty-mark">{navGlyph[collection]}</div><strong>{search ? "No records match your search" : `No ${selectedLabel.toLowerCase()} yet`}</strong><p>Use “{createActionLabel}” to publish the first record.</p></div>
               : <div className="table-wrap"><table className="records"><thead><tr><th>Content</th><th>Category</th><th>Published</th><th style={{ textAlign: "right" }}>Actions</th></tr></thead><tbody>{filteredRecords.map((record) => {
                 const secondary = collection === "articles" || collection === "notices" ? localizedValue(record.summary ?? record.body) : localizedValue(record.description ?? record.summary);
-                return <tr key={record.id}><td><div className="title-cell">{recordTitle(collection, record)}</div><div className="sub-cell">{secondary || "No summary"}</div></td><td><span className="badge">{String(record.topic ?? record.type ?? "directory")}</span></td><td>{typeof record.publishedAt === "string" ? record.publishedAt : <span className="small-label">—</span>}</td><td><div className="row-actions"><button className="icon-button" onClick={() => startEdit(record)}>Edit</button><button className="icon-button" onClick={() => void deleteRecord(record)} aria-label={`Delete ${recordTitle(collection, record)}`}>Delete</button></div></td></tr>;
+                return <tr key={record.id}><td><div className="title-cell">{recordTitle(collection, record)}</div><div className="sub-cell">{secondary || "No summary"}</div></td><td><span className="badge">{String(record.topic ?? record.type ?? "directory")}</span></td><td>{typeof record.publishedAt === "string" ? record.publishedAt : <span className="small-label">—</span>}</td><td><div className="row-actions">{collection === "communities" && <button className="icon-button" onClick={() => setManagingCommunity(record)} aria-label={`Manage members for ${recordTitle(collection, record)}`}>Members</button>}<button className="icon-button" onClick={() => startEdit(record)}>Edit</button><button className="icon-button" onClick={() => void deleteRecord(record)} aria-label={`Delete ${recordTitle(collection, record)}`}>Delete</button></div></td></tr>;
               })}</tbody></table></div>}
           {!loading && nextCursor && <div style={{ display: "flex", justifyContent: "center", padding: 14, borderTop: "1px solid var(--line)" }}><button className="button button-secondary" onClick={() => void loadRecords(nextCursor)} disabled={loadingMore}>{loadingMore ? <><span className="spinner" /> Loading…</> : "Load more records"}</button></div>}
         </section>
-        <p className="small-label" style={{ margin: "14px 2px 0" }}>Saved changes are published to the Sarenga app. Community visibility and posting access are managed from the community editor.</p>
+        <p className="small-label" style={{ margin: "14px 2px 0" }}>Saved changes are published to the Sarenga app. Use each community’s Members action for email-based membership and private invitation links.</p>
       </div>
     </main>
+    {managingCommunity && <CommunityMembershipManager community={managingCommunity} onClose={() => setManagingCommunity(null)} />}
   </div>;
 }

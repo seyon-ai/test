@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require("@firebase/rules-unit-testing");
-const { ref, set, get, query, orderByChild, limitToLast, serverTimestamp } = require("firebase/database");
+const { ref, set, get, remove, query, orderByChild, limitToLast, serverTimestamp } = require("firebase/database");
 
 const emulator = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? "127.0.0.1:9000";
 const separator = emulator.lastIndexOf(":");
@@ -33,16 +33,35 @@ const rules = fs.readFileSync(path.resolve(__dirname, "../../database.rules.json
     assert.equal(policy.val(), "public");
     await assertSucceeds(set(ref(member, "communities/public-group/members/member-1"), {
       uid: "member-1", displayName: "Tester", role: "member", joinedAt: serverTimestamp(),
+      photoUrl: "https://example.com/tester.jpg",
     }));
     await assertSucceeds(get(ref(member, "communities/public-group/members")));
+    const member4 = env.authenticatedContext("member-4").database();
+    await assertFails(set(ref(member4, "communities/public-group/members/member-4"), {
+      uid: "member-4", displayName: "Bad Photo", role: "member", joinedAt: serverTimestamp(), photoUrl: 123,
+    }));
     await assertSucceeds(set(ref(member, "communities/public-group/messages/msg-1"), {
       authorId: "member-1", authorName: "Tester", text: "hello", sentAt: serverTimestamp(),
+      authorPhotoUrl: "https://example.com/tester.jpg",
     }));
     const visibleMessages = await assertSucceeds(get(query(
       ref(member, "communities/public-group/messages"), orderByChild("sentAt"), limitToLast(100),
     )));
     assert.equal(visibleMessages.hasChild("msg-1"), true);
     assert.equal(visibleMessages.child("msg-1/text").val(), "hello");
+    await assertFails(set(ref(member, "communities/public-group/messages/msg-invalid-photo"), {
+      authorId: "member-1", authorName: "Tester", text: "bad photo type", sentAt: serverTimestamp(), authorPhotoUrl: 123,
+    }));
+    await assertFails(set(ref(member, "communities/public-group/typing/member-1"), {
+      displayName: "Tester", typing: true, updatedAt: serverTimestamp(), unexpected: true,
+    }));
+    await assertSucceeds(set(ref(member, "communities/public-group/typing/member-1"), {
+      displayName: "Tester", typing: true, updatedAt: serverTimestamp(),
+    }));
+    const activeTypers = await assertSucceeds(get(ref(member, "communities/public-group/typing")));
+    assert.equal(activeTypers.hasChild("member-1"), true);
+    await assertFails(get(ref(env.authenticatedContext("stranger").database(), "communities/public-group/typing")));
+    await assertSucceeds(remove(ref(member, "communities/public-group/typing/member-1")));
     await assertFails(set(ref(member, "communities/public-group/messages/msg-extra-field"), {
       authorId: "member-1", authorName: "Tester", text: "reject unknown fields",
       sentAt: serverTimestamp(), unexpected: true,
@@ -59,6 +78,13 @@ const rules = fs.readFileSync(path.resolve(__dirname, "../../database.rules.json
     await assertSucceeds(set(ref(member2, "communities/public-group/members/member-2"), {
       uid: "member-2", displayName: "Member Two", role: "member", joinedAt: serverTimestamp(),
     }));
+    await assertSucceeds(set(ref(member2, "communities/public-group/typing/member-2"), {
+      displayName: "Member Two", typing: true, updatedAt: serverTimestamp(),
+    }));
+    await assertFails(set(ref(member2, "communities/public-group/typing/member-1"), {
+      displayName: "Member Two", typing: true, updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(remove(ref(member2, "communities/public-group/typing/member-2")));
     await assertFails(set(ref(member, "communities/invite-group/members/member-1"), {
       uid: "member-1", displayName: "Tester", role: "member", joinedAt: serverTimestamp(),
     }));
@@ -93,7 +119,7 @@ const rules = fs.readFileSync(path.resolve(__dirname, "../../database.rules.json
     await assertFails(set(ref(member, "communityPolicies/public-group/visibility"), "invitationOnly"));
     await assertFails(set(ref(env.unauthenticatedContext().database(), "communityPolicies/public-group/visibility"), "public"));
 
-    console.log("PASS: public join/chat, invitation-only denial, all posting modes, anti-self-promotion, and unknown-field protection.");
+    console.log("PASS: public join/chat with profile photos, typing presence, invitation-only denial, all posting modes, anti-self-promotion, and unknown-field protection.");
   } finally {
     await env.cleanup();
   }
