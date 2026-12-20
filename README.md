@@ -25,27 +25,27 @@ Vercel deploys through a connected Git repository or the Vercel CLI. If you use 
 Before deployment:
 
 1. Register a Firebase **Web app** for the same project and enable Google and Email/Password under **Authentication → Sign-in method**.
-2. Add the web app values using the exact names in `.env.example`: `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, and `NEXT_PUBLIC_FIREBASE_APP_ID`.
+2. Add the web app values using the exact names in `.env.example`: `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, and `NEXT_PUBLIC_FIREBASE_APP_ID`. Leave `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` unset for the default setup: the browser uses the current site host and `next.config.ts` proxies Firebase's `/__/auth/*` and `/__/firebase/init.json` helpers to Firebase Hosting. If you intentionally set a custom auth domain, configure its matching same-origin proxy as well.
 3. Add server-only Firebase Admin variables. Use either `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` or the accepted `FIREBASE_ADMIN_*` aliases. They must come from one service account, and its project must match the public web project. Paste only the JSON `private_key` value, not the surrounding quotes. Set `FIREBASE_DATABASE_URL` to the matching RTDB URL when not using the supplied project. The service account needs Firestore, Auth, and RTDB access.
 4. Add `IMGBB_API_KEY` to Vercel for the website's **article-image upload** endpoint. It is server-only; never prefix it with `NEXT_PUBLIC_`. Android profile pictures come from Google sign-in and do not use ImgBB.
-5. Add the deployed Vercel/custom domain to Firebase Authentication **Authorized domains**.
+5. Add the deployed production domain to Firebase Authentication **Authorized domains**. For same-origin redirect sign-in, also add `https://<production-domain>/__/auth/handler` to the Google OAuth web client’s authorized redirect URIs. The login page and `/invite/{token}` page both return to their original URL; the invite path/token is not rewritten. Preview domains need their own Firebase/Google authorization if you test redirect sign-in there.
 6. Provision the first admin through a trusted operator: set the matching `users/{uid}.role` field to the exact string `Admin`. Do not add a client-side role editor.
-7. Deploy the website and reviewed Firestore/RTDB rules. If automatic member counts/photo propagation are needed, deploy only the non-upload Firebase Functions listed below; do not deploy all Functions unless you intentionally configure the retained legacy profile-upload callable's secret. Then open **Communities → Repair community access** once to synchronize existing policies and backfill counts.
+7. Deploy the website and reviewed Firestore/RTDB rules. If automatic member counts/photo propagation or Android push notifications are needed, deploy the non-upload Firebase Functions listed below; do not deploy all Functions unless you intentionally configure the retained legacy profile-upload callable's secret. Then open **Communities → Repair community access** once to synchronize existing policies and backfill counts.
 
 ## Firebase Functions
 
-The Android app uses the Google/Firebase Auth profile photo and has no custom profile-photo upload control. ImgBB is not needed as a Firebase secret for Android profile pictures. Firebase Functions synchronize membership counts and copy a user's Google photo URL from Firestore to existing RTDB membership records.
+The Android app uses the Google/Firebase Auth profile photo and has no custom profile-photo upload control. ImgBB is not needed as a Firebase secret for Android profile pictures. Firebase Functions synchronize membership counts, copy a user's Google photo URL from Firestore to existing RTDB membership records, and send topic-based Android pushes when new public articles, schemes, or notices are created.
 
-The legacy `uploadProfilePhoto` callable remains in the Functions source, but the Android app no longer calls it. It was not changed or deployed as part of removing the Android UI. No Firebase ImgBB secret is needed for Android profile pictures. If you need to deploy only the member-count and Google-photo propagation triggers, install the Functions dependencies and target those functions explicitly from the repository root:
+The legacy `uploadProfilePhoto` callable remains in the Functions source, but the Android app no longer calls it. It was not changed or deployed as part of removing the Android UI. No Firebase ImgBB secret is needed for Android profile pictures. To deploy member-count/photo propagation and push notifications without enabling that callable, install the Functions dependencies and target only these triggers from the repository root:
 
 ```sh
 cd functions
 npm ci
 cd ..
-firebase deploy --project testpro-80599 --only functions:syncCommunityMemberCount,functions:initializeCommunityMemberCount,functions:syncCommunityMemberProfile
+firebase deploy --project testpro-80599 --only functions:syncCommunityMemberCount,functions:initializeCommunityMemberCount,functions:syncCommunityMemberProfile,functions:notifyNewArticle,functions:notifyNewScheme,functions:notifyNewNotice
 ```
 
-Do not deploy all Functions unless intentionally enabling the retained callable, which requires `IMGBB_API_KEY`. The Cloud Functions use the `testpro-80599-default-rtdb` instance configured in `functions/index.js`; update the instance name and URL before deploying to another Firebase project. Functions deployment may require a Firebase billing-enabled plan. The website's article-image upload still uses a separate server-only `IMGBB_API_KEY` configured in Vercel.
+The three notification triggers must be deployed for Android pushes to be sent; failed sends are retried. Do not deploy all Functions unless intentionally enabling the retained callable, which requires `IMGBB_API_KEY`. The Cloud Functions use the `testpro-80599-default-rtdb` instance configured in `functions/index.js`; update the instance name and URL before deploying to another Firebase project. Functions deployment may require a Firebase billing-enabled plan. The website's article-image upload still uses a separate server-only `IMGBB_API_KEY` configured in Vercel.
 
 The RTDB membership trigger recalculates `communities/{id}.memberCount`; the Firestore community trigger initializes/backfills counts on document creation/content edits. The editor prevents manual count changes. The member-count handler ignores count-only writes to avoid a trigger loop.
 

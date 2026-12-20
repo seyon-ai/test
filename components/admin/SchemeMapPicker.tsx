@@ -63,11 +63,15 @@ export default function SchemeMapPicker({ latitude, longitude, onChange }: Props
         function placePin(lat: number, lng: number) {
           if (!hasValidPoint(lat, lng)) return;
           if (!markerRef.current) {
-            markerRef.current = new maplibre.Marker({ color: "#c86443", draggable: true }).addTo(map);
-            markerRef.current.on("dragend", () => {
-              const point = markerRef.current?.getLngLat();
-              if (point && hasValidPoint(point.lat, point.lng)) currentRef.current.onChange(point.lat, point.lng);
+            const marker = new maplibre.Marker({ color: "#c86443", draggable: true })
+              .setLngLat([lng, lat])
+              .addTo(map);
+            marker.on("dragend", () => {
+              const point = marker.getLngLat();
+              if (hasValidPoint(point.lat, point.lng)) currentRef.current.onChange(point.lat, point.lng);
             });
+            markerRef.current = marker;
+            return;
           }
           markerRef.current.setLngLat([lng, lat]);
         }
@@ -132,13 +136,17 @@ export default function SchemeMapPicker({ latitude, longitude, onChange }: Props
     if (hasValidPoint(latitude, longitude)) {
       try {
         if (!markerRef.current) {
-          markerRef.current = new maplibre.Marker({ color: "#c86443", draggable: true }).addTo(map);
-          markerRef.current.on("dragend", () => {
-            const point = markerRef.current?.getLngLat();
-            if (point && hasValidPoint(point.lat, point.lng)) currentRef.current.onChange(point.lat, point.lng);
+          const marker = new maplibre.Marker({ color: "#c86443", draggable: true })
+            .setLngLat([longitude as number, latitude as number])
+            .addTo(map);
+          marker.on("dragend", () => {
+            const point = marker.getLngLat();
+            if (hasValidPoint(point.lat, point.lng)) currentRef.current.onChange(point.lat, point.lng);
           });
+          markerRef.current = marker;
+        } else {
+          markerRef.current.setLngLat([longitude as number, latitude as number]);
         }
-        markerRef.current.setLngLat([longitude as number, latitude as number]);
         if (map.isStyleLoaded()) map.easeTo({ center: [longitude as number, latitude as number], duration: 250 });
       } catch (mapError) {
         console.warn("Could not move the scheme location pin", mapError);
