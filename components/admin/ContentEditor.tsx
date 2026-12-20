@@ -164,7 +164,6 @@ export default function ContentEditor({ collection, initial, editing, saving, st
             </fieldset>}
 
             {fields.map((field) => {
-              if (collection === "schemes" && (field.path === "schemeLocation.latitude" || field.path === "schemeLocation.longitude") && !showSchemeMap) return null;
               const raw = getPath(draft, field.path);
               const value = raw === undefined || raw === null ? "" : String(raw);
               if (field.path === "destination.id") {
@@ -186,14 +185,12 @@ export default function ContentEditor({ collection, initial, editing, saving, st
                   {destinationLoadState === "failed" && <span className="field-hint">Couldn’t load choices. Change the destination type or try again later.</span>}
                 </div>;
               }
-              const isLatitude = field.path === "schemeLocation.latitude";
-              const isLongitude = field.path === "schemeLocation.longitude";
               const isOptionalLocalizedText = field.path.endsWith(".en") || field.path.endsWith(".bn") || field.path === "imageUrl" || field.readOnly;
               return <div className={`field${field.wide ? " wide" : ""}`} key={field.path}>
                 {field.control === "checkbox" ? <label className="editor-checkbox" htmlFor={`field-${field.path}`}>
                   <input id={`field-${field.path}`} type="checkbox" checked={raw === true} onChange={(event) => update(field.path, event.target.checked)} />
                   <span>{field.label}</span>
-                </label> : <label htmlFor={`field-${field.path}`}>{field.label}</label>}
+                </label> : <label htmlFor={`field-${field.path}`}>{field.label}{field.optional && <span className="field-optional">Optional</span>}</label>}
                 {field.control === "textarea" ? <textarea id={`field-${field.path}`} value={value} onChange={(event) => update(field.path, event.target.value)} rows={4} />
                   : field.control === "select" ? <select id={`field-${field.path}`} value={value} onChange={(event) => update(field.path, event.target.value)} required>
                     {(field.options ?? []).map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}
@@ -204,9 +201,7 @@ export default function ContentEditor({ collection, initial, editing, saving, st
                       value={value}
                       readOnly={field.readOnly}
                       aria-readonly={field.readOnly || undefined}
-                      step={isLatitude || isLongitude ? "any" : undefined}
-                      min={isLatitude ? -90 : isLongitude ? -180 : field.control === "number" ? 0 : undefined}
-                      max={isLatitude ? 90 : isLongitude ? 180 : undefined}
+                      min={field.control === "number" ? 0 : undefined}
                       onChange={(event) => {
                         if (!field.readOnly) update(field.path, field.control === "number" ? (event.target.value === "" ? null : Number(event.target.value)) : event.target.value);
                       }}
@@ -222,11 +217,14 @@ export default function ContentEditor({ collection, initial, editing, saving, st
                 latitude={typeof getPath(draft, "schemeLocation.latitude") === "number" ? getPath(draft, "schemeLocation.latitude") as number : null}
                 longitude={typeof getPath(draft, "schemeLocation.longitude") === "number" ? getPath(draft, "schemeLocation.longitude") as number : null}
                 onChange={(latitude, longitude) => {
-                  update("schemeLocation.latitude", latitude);
-                  update("schemeLocation.longitude", longitude);
+                  setDraft((current) => setPath(
+                    setPath(current, "schemeLocation.latitude", latitude),
+                    "schemeLocation.longitude",
+                    longitude,
+                  ));
                 }}
               />
-              <span className="field-hint">Click or tap the map to place the pin. You can fine-tune the latitude and longitude fields above.</span>
+              <span className="field-hint">Click or tap the map to place a pin, then drag the pin to fine-tune the location. Coordinates are saved automatically.</span>
             </div>}
 
             {collection === "articles" && <div className="field wide">

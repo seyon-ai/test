@@ -9,6 +9,7 @@ export type FieldSpec = {
   wide?: boolean;
   hint?: string;
   readOnly?: boolean;
+  optional?: boolean;
 };
 
 export const collections: Array<{ id: CollectionName; label: string; singular: string }> = [
@@ -36,9 +37,9 @@ const topics = [
   { value: "pension", label: "Pension" },
   { value: "livelihood", label: "Livelihood" },
 ];
-const localized = (field: string, label: string, control: "text" | "textarea" = "text"): FieldSpec[] => [
-  { path: `${field}.en`, label: `${label} — English`, control, wide: control === "textarea" },
-  { path: `${field}.bn`, label: `${label} — বাংলা`, control, wide: control === "textarea" },
+const localized = (field: string, label: string, control: "text" | "textarea" = "text", optional = false): FieldSpec[] => [
+  { path: `${field}.en`, label: `${label} — English`, control, wide: control === "textarea", optional },
+  { path: `${field}.bn`, label: `${label} — বাংলা`, control, wide: control === "textarea", optional },
 ];
 
 export const fieldSpecs: Record<CollectionName, FieldSpec[]> = {
@@ -57,17 +58,15 @@ export const fieldSpecs: Record<CollectionName, FieldSpec[]> = {
     ...localized("name", "Name"),
     ...localized("summary", "Summary", "textarea"),
     ...localized("description", "Description", "textarea"),
-    ...localized("budget", "Budget"),
-    ...localized("eligibility", "Eligibility", "textarea"),
-    ...localized("benefits", "Benefits", "textarea"),
-    ...localized("documents", "Documents", "textarea"),
-    ...localized("instructions", "Instructions", "textarea"),
-    ...localized("office.name", "Office name"),
-    ...localized("office.location", "Office location"),
+    ...localized("budget", "Budget", "text", true),
+    ...localized("eligibility", "Eligibility", "textarea", true),
+    ...localized("benefits", "Benefits", "textarea", true),
+    ...localized("documents", "Documents", "textarea", true),
+    ...localized("instructions", "Instructions", "textarea", true),
+    ...localized("office.name", "Office name", "text", true),
+    ...localized("office.location", "Office location", "text", true),
     ...localized("schemeLocation.address", "Scheme location", "textarea"),
     { path: "schemeLocation.showMap", label: "Show a map in the app", control: "checkbox", hint: "Optional. Turn on to add an exact pin on the OpenFreeMap picker below." },
-    { path: "schemeLocation.latitude", label: "Map latitude", control: "number" },
-    { path: "schemeLocation.longitude", label: "Map longitude", control: "number" },
   ],
   communities: [
     { path: "topic", label: "Topic", control: "select", options: topics },

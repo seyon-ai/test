@@ -10,7 +10,8 @@
     "build": "next build",
     "start": "next start --hostname 0.0.0.0",
     "typecheck": "tsc --noEmit",
-    "test:community-rules": "node tests/community-rtdb-rules.test.cjs"
+    "test:community-rules": "node tests/community-rtdb-rules.test.cjs",
+    "test:content-validation": "node --test tests/content-validation.test.cjs"
   },
   "dependencies": {
     "firebase": "12.19.0",

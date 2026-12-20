@@ -4,7 +4,9 @@ A private Next.js administration site for the Sarenga Android app. It manages ar
 
 ## Scheme content and map locations
 
-The scheme editor requires a description and free-text budget, lets admins mark a scheme for one or more of the six Sarenga Block Gram Panchayats or all six, and collects a localized place address. The app's scheme directory shows a single-select GP filter below search; **All** is selected initially and shows the newest schemes first. Admins may turn on **Show a map in the app** and set an exact pin by clicking or dragging it on the OpenFreeMap picker. If the map toggle is off, the address still appears in the app, but no map is shown. No map API key is required.
+The scheme editor requires a description and collects a localized place address. Budget, eligibility, benefits, required documents, application instructions, office name, and office location are optional; each supports English and Bengali independently. Admins can assign a scheme to one or more of the six Sarenga Block Gram Panchayats or all six. The app's scheme directory shows a single-select GP filter below search; **All** is selected initially and shows the newest schemes first. Admins may turn on **Show a map in the app** and set an exact pin by clicking or tapping the OpenFreeMap map, then dragging the pin to fine-tune it. Coordinates are set from the pointer; manual latitude/longitude inputs are intentionally omitted. If the map toggle is off, the address still appears in the app, but no map is shown. No map API key is required.
+
+Newly created public articles, schemes, and notices are configured to send localized Android push alerts to users who opted in. The Firebase Functions are source-only until deployed; edits, deletions, and community messages do not trigger a broadcast. See the repository's `docs/INTEGRATION.md` for the opt-in behavior and explicit deployment command.
 
 ## Community access and membership
 
@@ -54,6 +56,7 @@ cp .env.example .env.local
 # Fill in the web and Firebase Admin values in this ignored file.
 npm ci
 npm run typecheck
+npm run test:content-validation
 npm run build
 npm run dev
 ```

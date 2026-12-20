@@ -6,6 +6,8 @@ const topics = new Set(["farming", "culture", "education", "environment", "welfa
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const isText = (value: unknown) => typeof value === "string" && value.trim().length > 0;
 const validLocalized = (value: unknown) => typeof value === "string" ? isText(value) : isRecord(value) && (isText(value.en) || isText(value.bn));
+const validOptionalLocalized = (value: unknown) => value === undefined || value === null || value === "" ||
+  typeof value === "string" || (isRecord(value) && [value.en, value.bn].every((part) => part === undefined || typeof part === "string"));
 const validDate = (value: unknown) => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -26,8 +28,17 @@ export function validateContent(collection: CollectionName, input: unknown): Dra
   } else if (collection === "schemes") {
     if (!topics.has(String(data.topic))) errors.push("Choose a valid scheme topic.");
     if (!validDate(data.publishedAt)) errors.push("Enter a valid publish date.");
-    for (const key of ["name", "summary", "description", "budget", "eligibility", "benefits", "documents", "instructions"]) localizedRequired(key);
-    if (!isRecord(data.office) || !validLocalized(data.office.name) || !validLocalized(data.office.location)) errors.push("Office name and location are required in at least one language.");
+    for (const key of ["name", "summary", "description"]) localizedRequired(key);
+    for (const key of ["budget", "eligibility", "benefits", "documents", "instructions"]) {
+      if (!validOptionalLocalized(data[key])) errors.push(`${key} must use English and Bengali text fields when provided.`);
+    }
+    if (data.office !== undefined && data.office !== null && !isRecord(data.office)) {
+      errors.push("Office details must be an object.");
+    } else if (isRecord(data.office)) {
+      for (const key of ["name", "location"]) {
+        if (!validOptionalLocalized(data.office[key])) errors.push(`Office ${key} must use English and Bengali text fields when provided.`);
+      }
+    }
 
     const selectedPanchayats = data.gramPanchayats;
     const validPanchayatIds = new Set<string>(gramPanchayats.map((item) => item.value));

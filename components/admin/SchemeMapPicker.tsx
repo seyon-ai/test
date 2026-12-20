@@ -15,6 +15,11 @@ const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 const SARENGA_BLOCK_CENTER: [number, number] = [87.0333, 22.7667];
 let workerConfigured = false;
 
+function hasValidPoint(latitude: unknown, longitude: unknown): boolean {
+  return typeof latitude === "number" && Number.isFinite(latitude) && latitude >= -90 && latitude <= 90 &&
+    typeof longitude === "number" && Number.isFinite(longitude) && longitude >= -180 && longitude <= 180;
+}
+
 export default function SchemeMapPicker({ latitude, longitude, onChange }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -41,7 +46,7 @@ export default function SchemeMapPicker({ latitude, longitude, onChange }: Props
         }
 
         const current = currentRef.current;
-        const hasPoint = Number.isFinite(current.latitude) && Number.isFinite(current.longitude);
+        const hasPoint = hasValidPoint(current.latitude, current.longitude);
         const center: [number, number] = hasPoint
           ? [current.longitude as number, current.latitude as number]
           : SARENGA_BLOCK_CENTER;
@@ -56,11 +61,12 @@ export default function SchemeMapPicker({ latitude, longitude, onChange }: Props
         map.addControl(new maplibre.NavigationControl({ showCompass: false }), "top-right");
 
         function placePin(lat: number, lng: number) {
+          if (!hasValidPoint(lat, lng)) return;
           if (!markerRef.current) {
             markerRef.current = new maplibre.Marker({ color: "#c86443", draggable: true }).addTo(map);
             markerRef.current.on("dragend", () => {
               const point = markerRef.current?.getLngLat();
-              if (point) currentRef.current.onChange(point.lat, point.lng);
+              if (point && hasValidPoint(point.lat, point.lng)) currentRef.current.onChange(point.lat, point.lng);
             });
           }
           markerRef.current.setLngLat([lng, lat]);
@@ -71,15 +77,26 @@ export default function SchemeMapPicker({ latitude, longitude, onChange }: Props
           loaded = true;
           setLoading(false);
           setError(false);
-          const latest = currentRef.current;
-          if (Number.isFinite(latest.latitude) && Number.isFinite(latest.longitude)) {
-            placePin(latest.latitude as number, latest.longitude as number);
+          try {
+            const latest = currentRef.current;
+            if (hasValidPoint(latest.latitude, latest.longitude)) {
+              placePin(latest.latitude as number, latest.longitude as number);
+            }
+          } catch (mapError) {
+            console.warn("Could not restore the scheme location pin", mapError);
+            setError(true);
           }
         });
         map.on("click", (event) => {
           const { lat, lng } = event.lngLat;
-          placePin(lat, lng);
-          currentRef.current.onChange(lat, lng);
+          if (cancelled || !hasValidPoint(lat, lng)) return;
+          try {
+            placePin(lat, lng);
+            currentRef.current.onChange(lat, lng);
+          } catch (mapError) {
+            console.warn("Could not place the scheme location pin", mapError);
+            setError(true);
+          }
         });
         map.on("error", (event) => {
           if (!loaded && !cancelled) {
@@ -112,16 +129,21 @@ export default function SchemeMapPicker({ latitude, longitude, onChange }: Props
     const map = mapRef.current;
     const maplibre = maplibreRef.current;
     if (!map || !maplibre) return;
-    if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
-      if (!markerRef.current) {
-        markerRef.current = new maplibre.Marker({ color: "#c86443", draggable: true }).addTo(map);
-        markerRef.current.on("dragend", () => {
-          const point = markerRef.current?.getLngLat();
-          if (point) currentRef.current.onChange(point.lat, point.lng);
-        });
+    if (hasValidPoint(latitude, longitude)) {
+      try {
+        if (!markerRef.current) {
+          markerRef.current = new maplibre.Marker({ color: "#c86443", draggable: true }).addTo(map);
+          markerRef.current.on("dragend", () => {
+            const point = markerRef.current?.getLngLat();
+            if (point && hasValidPoint(point.lat, point.lng)) currentRef.current.onChange(point.lat, point.lng);
+          });
+        }
+        markerRef.current.setLngLat([longitude as number, latitude as number]);
+        if (map.isStyleLoaded()) map.easeTo({ center: [longitude as number, latitude as number], duration: 250 });
+      } catch (mapError) {
+        console.warn("Could not move the scheme location pin", mapError);
+        setError(true);
       }
-      markerRef.current.setLngLat([longitude as number, latitude as number]);
-      map.easeTo({ center: [longitude as number, latitude as number], duration: 250 });
     } else {
       markerRef.current?.remove();
       markerRef.current = null;
@@ -132,7 +154,7 @@ export default function SchemeMapPicker({ latitude, longitude, onChange }: Props
     <div className="scheme-map-picker">
       <div className="scheme-map-canvas" ref={containerRef} aria-label="Choose the scheme location on the map" />
       {loading && <div className="scheme-map-overlay" role="status">Loading OpenFreeMap…</div>}
-      {error && <div className="scheme-map-overlay scheme-map-error" role="alert">Map unavailable. You can still enter the latitude and longitude above.</div>}
+      {error && <div className="scheme-map-overlay scheme-map-error" role="alert">Map unavailable. Check your connection and reload the editor before selecting a pin.</div>}
       <div className="scheme-map-attribution">OpenFreeMap © OpenMapTiles · © OpenStreetMap</div>
     </div>
   );
